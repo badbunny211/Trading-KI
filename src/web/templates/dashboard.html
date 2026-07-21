@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trading-KI</title>
+<style>
+:root {
+  --bg: #0f1115; --panel: #171a21; --panel-hi: #1e222b;
+  --fg: #e6e9ef; --muted: #8b93a7; --border: #262c38;
+  --green: #35d07f; --red: #ff5a5f; --amber: #ffb020; --blue: #4c8dff;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 14px; }
+header { padding: 16px 24px; background: var(--panel); border-bottom: 1px solid var(--border);
+         display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+header h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: 0.5px; }
+header .meta { color: var(--muted); font-size: 12px; }
+.container { max-width: 1200px; margin: 0 auto; padding: 20px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+        padding: 16px; }
+.card h2 { margin: 0 0 12px 0; font-size: 13px; color: var(--muted);
+           text-transform: uppercase; letter-spacing: 1px; font-weight: 600; }
+.big { font-size: 28px; font-weight: 700; }
+.row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.row:last-child { border-bottom: none; }
+.row .k { color: var(--muted); }
+.pill { display: inline-block; padding: 3px 10px; border-radius: 20px; font-size: 11px;
+        font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
+.pill.green { background: rgba(53,208,127,0.15); color: var(--green); }
+.pill.red   { background: rgba(255,90,95,0.15);  color: var(--red); }
+.pill.amber { background: rgba(255,176,32,0.15); color: var(--amber); }
+.pill.blue  { background: rgba(76,141,255,0.15); color: var(--blue); }
+button { background: var(--panel-hi); color: var(--fg); border: 1px solid var(--border);
+         padding: 10px 16px; border-radius: 8px; font-weight: 600; cursor: pointer;
+         font-size: 13px; transition: all 0.1s; }
+button:hover { background: #262c38; }
+button.primary { background: var(--blue); border-color: var(--blue); color: white; }
+button.danger  { background: var(--red);  border-color: var(--red);  color: white; }
+button.success { background: var(--green); border-color: var(--green); color: white; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+.controls { display: flex; gap: 10px; flex-wrap: wrap; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); font-size: 13px; }
+th { color: var(--muted); font-weight: 500; font-size: 11px;
+     text-transform: uppercase; letter-spacing: 0.5px; }
+.long  { color: var(--green); }
+.short { color: var(--red); }
+.subtle { color: var(--muted); font-size: 12px; }
+.wide { grid-column: 1 / -1; }
+.status-banner { padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; font-weight: 500; }
+.status-banner.ok      { background: rgba(53,208,127,0.10);  border: 1px solid var(--green); }
+.status-banner.warning { background: rgba(255,176,32,0.10);  border: 1px solid var(--amber); }
+.status-banner.danger  { background: rgba(255,90,95,0.10);   border: 1px solid var(--red); }
+.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.number { font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>Trading-KI</h1>
+    <div class="meta">
+      Mode <b id="mode">{{ snap.mode }}</b>
+      · Live <b id="live">{{ 'YES' if snap.live else 'NO' }}</b>
+      · Auto-Execute <b id="auto-exec">{{ 'ON' if snap.auto_execute else 'OFF' }}</b>
+    </div>
+  </div>
+  <div class="meta"><span id="now"></span></div>
+</header>
+
+<div class="container">
+
+<div id="banner" class="status-banner ok">System bereit</div>
+
+<div class="grid">
+  <div class="card">
+    <h2>Konto</h2>
+    <div class="big number" id="equity">{{ '%.2f' % snap.equity }}</div>
+    <div class="subtle">USD Equity</div>
+    <div class="row"><span class="k">Tages-PnL</span><span class="number" id="day_pnl">{{ '%+.2f' % snap.risk.day_pnl }}</span></div>
+    <div class="row"><span class="k">Wochen-PnL</span><span class="number" id="week_pnl">{{ '%+.2f' % snap.risk.week_pnl }}</span></div>
+    <div class="row"><span class="k">Trades heute</span><span class="number" id="trades_today">{{ snap.risk.trades_today }}</span></div>
+  </div>
+
+  <div class="card">
+    <h2>Steuerung</h2>
+    <div class="controls" style="margin-bottom: 12px;">
+      <button id="btn-auto-on"  class="success">Auto-Trading AN</button>
+      <button id="btn-auto-off">Auto-Trading AUS</button>
+    </div>
+    <div class="controls" style="margin-bottom: 12px;">
+      <button id="btn-emergency" class="danger">NOT-STOPP</button>
+      <button id="btn-reset-kill">Kill-Switch aufheben</button>
+    </div>
+    <div class="subtle">Auto-Trading kann nur eingeschaltet werden, wenn
+      <code>trading_mode: live</code> und <code>live_execution_confirmed: true</code>
+      in <code>config.yaml</code> stehen. Sonst reines Signal-System.</div>
+  </div>
+
+  <div class="card">
+    <h2>Konfiguration</h2>
+    <div class="row"><span class="k">Trend-Timeframe</span><span>{{ snap.timeframes.trend }}</span></div>
+    <div class="row"><span class="k">Entry-Timeframe</span><span><b>{{ snap.timeframes.entry }}</b></span></div>
+    <div class="row"><span class="k">Risiko/Trade</span><span>{{ snap.risk.limits.risk_per_trade_pct }}%</span></div>
+    <div class="row"><span class="k">Tages-Max-Loss</span><span>{{ snap.risk.limits.max_daily_loss_pct }}%</span></div>
+    <div class="row"><span class="k">Wochen-Max-Loss</span><span>{{ snap.risk.limits.max_weekly_loss_pct }}%</span></div>
+    <div class="row"><span class="k">Max Positionen</span><span>{{ snap.risk.limits.max_concurrent_positions }}</span></div>
+    <div class="row"><span class="k">Symbole</span><span class="mono">{{ snap.symbols | join(', ') }}</span></div>
+  </div>
+
+  <div class="card wide">
+    <h2>Offene Positionen</h2>
+    <table id="positions">
+      <thead>
+        <tr><th>Symbol</th><th>Seite</th><th>Entry</th><th>SL</th><th>TP</th><th>Lots</th><th>Eröffnet (UTC)</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <div class="card wide">
+    <h2>Aktuelle Signale (M15)</h2>
+    <table id="signals">
+      <thead>
+        <tr><th>Zeit UTC</th><th>Symbol</th><th>Seite</th><th>Entry</th><th>SL</th><th>TP</th><th>R:R</th><th>Konfidenz</th><th>Detektoren</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>User-Patterns</h2>
+    <div id="patterns"></div>
+    <div class="subtle" style="margin-top: 8px;">Neue Muster: JSON-Datei in
+      <code>patterns/</code> anlegen (siehe <code>patterns/README.md</code>).
+      Wird beim nächsten Neustart geladen.</div>
+  </div>
+
+  <div class="card wide">
+    <h2>Event-Log</h2>
+    <table id="events">
+      <thead>
+        <tr><th>Zeit UTC</th><th>Typ</th><th>Nachricht</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+
+</div>
+
+<script>
+async function post(url, body) {
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: body ? JSON.stringify(body) : null,
+  });
+  const data = await r.json();
+  return { status: r.status, data };
+}
+
+function fmt(n, d=5) {
+  if (n === null || n === undefined) return '—';
+  return Number(n).toFixed(d);
+}
+
+async function refresh() {
+  try {
+    const r = await fetch('/api/status');
+    const s = await r.json();
+
+    document.getElementById('mode').textContent = s.mode;
+    document.getElementById('live').textContent = s.live ? 'YES' : 'NO';
+    document.getElementById('auto-exec').textContent = s.auto_execute ? 'ON' : 'OFF';
+    document.getElementById('equity').textContent = Number(s.equity).toFixed(2);
+    document.getElementById('day_pnl').textContent = (s.risk.day_pnl >= 0 ? '+' : '') + s.risk.day_pnl.toFixed(2);
+    document.getElementById('week_pnl').textContent = (s.risk.week_pnl >= 0 ? '+' : '') + s.risk.week_pnl.toFixed(2);
+    document.getElementById('trades_today').textContent = s.risk.trades_today;
+    document.getElementById('now').textContent = new Date(s.now).toLocaleString();
+
+    const banner = document.getElementById('banner');
+    if (s.risk.kill_switch) {
+      banner.className = 'status-banner danger';
+      banner.innerHTML = '⛔ Kill-Switch aktiv: ' + (s.risk.kill_reason || 'unknown');
+    } else if (s.auto_execute) {
+      banner.className = 'status-banner warning';
+      banner.innerHTML = '⚡ Auto-Trading AKTIV — echte Orders werden ausgeführt';
+    } else if (s.live) {
+      banner.className = 'status-banner ok';
+      banner.innerHTML = '✅ Live-Konto verbunden, Auto-Ausführung deaktiviert (nur Signale)';
+    } else {
+      banner.className = 'status-banner ok';
+      banner.innerHTML = '🧪 Paper-Modus — kein echtes Geld im Spiel';
+    }
+
+    // positions
+    const posBody = document.querySelector('#positions tbody');
+    posBody.innerHTML = '';
+    for (const p of (s.positions || [])) {
+      const digits = p.symbol.includes('JPY') ? 3 : (['XAUUSD','XAGUSD'].includes(p.symbol) ? 2 : 5);
+      posBody.innerHTML += `<tr>
+        <td class="mono">${p.symbol}</td>
+        <td class="${p.direction}">${p.direction.toUpperCase()}</td>
+        <td class="mono number">${fmt(p.entry, digits)}</td>
+        <td class="mono number">${fmt(p.sl, digits)}</td>
+        <td class="mono number">${fmt(p.tp, digits)}</td>
+        <td class="number">${p.lots}</td>
+        <td class="subtle mono">${new Date(p.opened).toLocaleString()}</td>
+      </tr>`;
+    }
+    if (!s.positions.length) posBody.innerHTML = '<tr><td colspan="7" class="subtle">Keine offenen Positionen</td></tr>';
+
+    // signals
+    const sigBody = document.querySelector('#signals tbody');
+    sigBody.innerHTML = '';
+    for (const sig of (s.recent_signals || [])) {
+      const digits = sig.symbol.includes('JPY') ? 3 : (['XAUUSD','XAGUSD'].includes(sig.symbol) ? 2 : 5);
+      sigBody.innerHTML += `<tr>
+        <td class="subtle mono">${new Date(sig.time_utc).toLocaleTimeString()}</td>
+        <td class="mono">${sig.symbol}</td>
+        <td class="${sig.direction}">${sig.direction.toUpperCase()}</td>
+        <td class="mono number">${fmt(sig.entry, digits)}</td>
+        <td class="mono number">${fmt(sig.stop_loss, digits)}</td>
+        <td class="mono number">${fmt(sig.take_profit, digits)}</td>
+        <td class="number">${sig.rr.toFixed(2)}</td>
+        <td class="number">${Math.round(sig.confidence * 100)}%</td>
+        <td class="subtle mono">${(sig.detectors || []).join(', ')}</td>
+      </tr>`;
+    }
+    if (!s.recent_signals.length) sigBody.innerHTML = '<tr><td colspan="9" class="subtle">Noch keine Signale</td></tr>';
+
+    // patterns
+    const patDiv = document.getElementById('patterns');
+    patDiv.innerHTML = '';
+    for (const p of s.patterns) {
+      patDiv.innerHTML += `<div class="row">
+        <span><span class="pill ${p.direction}">${p.direction}</span> ${p.name}</span>
+        <span class="subtle mono">${(p.symbols || []).join(', ') || 'alle'}</span>
+      </div>`;
+    }
+    if (!s.patterns.length) patDiv.innerHTML = '<div class="subtle">Keine User-Patterns geladen</div>';
+
+    // events
+    const evBody = document.querySelector('#events tbody');
+    evBody.innerHTML = '';
+    for (const e of s.recent_events) {
+      let pill = 'blue';
+      if (e.kind === 'open') pill = 'green';
+      if (['blocked','error','emergency_stop'].includes(e.kind)) pill = 'red';
+      if (['auto_execute','kill_reset'].includes(e.kind)) pill = 'amber';
+      evBody.innerHTML += `<tr>
+        <td class="subtle mono">${new Date(e.time_utc).toLocaleTimeString()}</td>
+        <td><span class="pill ${pill}">${e.kind}</span></td>
+        <td class="subtle">${e.message}</td>
+      </tr>`;
+    }
+    if (!s.recent_events.length) evBody.innerHTML = '<tr><td colspan="3" class="subtle">Noch keine Ereignisse</td></tr>';
+  } catch (err) {
+    console.error('refresh failed', err);
+  }
+}
+
+document.getElementById('btn-auto-on').addEventListener('click', async () => {
+  if (!confirm('AUTO-TRADING einschalten?\n\nDie KI wird selbstständig echte Trades über MT5 platzieren.'))
+    return;
+  const {status, data} = await post('/api/auto/on');
+  if (status !== 200) alert(data.message || 'Fehler');
+  refresh();
+});
+document.getElementById('btn-auto-off').addEventListener('click', async () => {
+  await post('/api/auto/off'); refresh();
+});
+document.getElementById('btn-emergency').addEventListener('click', async () => {
+  const reason = prompt('Grund für Not-Stopp:', 'manual browser stop');
+  if (reason === null) return;
+  await post('/api/emergency-stop', {reason}); refresh();
+});
+document.getElementById('btn-reset-kill').addEventListener('click', async () => {
+  if (!confirm('Kill-Switch wirklich aufheben? Neue Trades sind wieder möglich.')) return;
+  await post('/api/reset-kill'); refresh();
+});
+
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

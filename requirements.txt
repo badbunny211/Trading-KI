@@ -24,5 +24,8 @@ tenacity>=8.2
 # Logging
 loguru>=0.7
 
+# Web dashboard
+Flask>=3.0
+
 # Tests
 pytest>=7.4

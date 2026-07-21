@@ -26,9 +26,11 @@ symbols:
 
 # Which timeframes to analyze. Signals are only fired when higher
 # timeframe (trend) and lower timeframe (entry) agree.
+# The engine ONLY trades on the entry timeframe below — the default is
+# M15 (15-minute chart) which matches your 5-minute polling cadence.
 timeframes:
   trend: H4       # H4 defines direction
-  entry: M15      # M15 defines the trigger
+  entry: M15      # 15-minute chart is where entries are triggered
 
 # ---- Scheduler ------------------------------------------------
 schedule:
@@ -102,6 +104,14 @@ notifications:
     trade_closed: 0
     error: 1
     guard_triggered: 2             # emergency (bypasses quiet hours)
+
+# ---- Web dashboard --------------------------------------
+# Reachable in the browser at http://<host>:<port>/
+# Local-only by default. If you expose this beyond localhost use a
+# reverse proxy with authentication — the dashboard has no login.
+web:
+  host: 127.0.0.1
+  port: 8080
 
 # ---- Logging ----------------------------------------------
 logging:

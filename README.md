@@ -94,18 +94,51 @@ python -m src.main
 Der Prozess läuft dauerhaft. Log unter `logs/trading_ki.log`, Trade-Journal
 unter `logs/trades.jsonl`.
 
+### 5. Browser-Dashboard
+
+Nach dem Start öffnest Du im Browser:
+
+```
+http://127.0.0.1:8080/
+```
+
+Was Du dort siehst und tun kannst:
+
+- **Equity, Tages-/Wochen-PnL, Trades heute**
+- **Offene Positionen** (paper oder MT5) mit SL/TP
+- **Letzte Signale** (M15-Chart) mit Entry, SL, TP, R:R, Konfidenz
+- **User-Patterns**, die aktuell geladen sind
+- **Event-Log** (Signale, Blocks, Kills, Öffnungen, Fehler)
+- **Steuerung**:
+  - `Auto-Trading AN` — schaltet die MT5-Auto-Ausführung ein (nur wenn
+    beide YAML-Schlüssel gesetzt sind, sonst Fehler)
+  - `Auto-Trading AUS` — Signale werden weiter erzeugt, aber ohne Order
+  - `NOT-STOPP` — Kill-Switch sofort scharf, keine neuen Trades
+  - `Kill-Switch aufheben` — Kill-Switch zurücksetzen
+
+Wenn Du den Rechner mit anderen teilst oder das Dashboard über das lokale
+Netzwerk erreichen willst, setz `web.host: 0.0.0.0` in `config.yaml` und
+pack einen Reverse-Proxy mit Login davor. Das Dashboard hat absichtlich
+keine eigene Authentifizierung — sichere Dich auf Netzwerkebene.
+
 ---
 
-## Vom Paper-Trading zum Live-Trading
+## Vom Paper-Trading zum Live-Trading (MT5-Auto-Ausführung)
 
-**Die drei Türen zum Live-Konto** — alle drei müssen bewusst geöffnet werden:
+**Vier Türen zum Live-Konto** — alle vier müssen bewusst geöffnet werden:
 
 1. `config.yaml` → `mode.trading_mode: live`
 2. `config.yaml` → `mode.live_execution_confirmed: true`  ← der „scharfe" Schalter
 3. `.env` → echte MT5-Zugangsdaten (nicht die Demo).
+4. Im Browser-Dashboard auf **„Auto-Trading AN"** klicken.
 
-Fehlt einer der drei, bleibt das System bei Signalen und Paper-Fills.
-Das ist Absicht.
+Damit trennt sich die Verantwortung: die YAML-Schlüssel sind eine
+statische Freigabe (`ist Auto-Trading überhaupt zulässig?`), der
+Dashboard-Toggle ist der laufende Steuerknopf (`schicke ich gerade Orders raus?`).
+So kannst Du im Alltag pausieren, ohne Config zu editieren.
+
+Fehlt einer der vier Schritte, bleibt das System bei Signalen — Push per
+Pushover, keine Order.
 
 ---
 
