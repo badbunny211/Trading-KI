@@ -1,0 +1,28 @@
+# Data & MT5
+MetaTrader5==5.0.45           # Windows only; on Linux run the analysis part only
+pandas>=2.0
+numpy>=1.24
+pytz
+
+# Technical analysis
+pandas-ta>=0.3.14b0
+
+# HTTP / APIs / News
+requests>=2.31
+feedparser>=6.0
+beautifulsoup4>=4.12
+lxml>=4.9
+
+# Config
+PyYAML>=6.0
+python-dotenv>=1.0
+
+# Scheduling / retry
+APScheduler>=3.10
+tenacity>=8.2
+
+# Logging
+loguru>=0.7
+
+# Tests
+pytest>=7.4

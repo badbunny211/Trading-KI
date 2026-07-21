@@ -1,0 +1,35 @@
+# Secrets
+.env
+*.env.local
+config.local.yaml
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+.venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Logs & state
+logs/*.log
+logs/*.jsonl
+state/
+*.db
+*.sqlite
+
+# IDE
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Trading artifacts
+backtest_results/
+paper_trades.csv

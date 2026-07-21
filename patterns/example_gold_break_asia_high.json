@@ -1,0 +1,20 @@
+{
+  "name":       "gold_break_asia_high",
+  "direction":  "long",
+  "confidence": 0.7,
+  "timeframe":  "M15",
+  "symbols":    ["XAUUSD"],
+  "conditions": [
+    { "op": ">",
+      "left":  { "src": "close" },
+      "right": { "src": "ema", "period": 200 } },
+
+    { "op": "<",
+      "left":  { "src": "rsi", "period": 14 },
+      "right": { "const": 70 } },
+
+    { "op": "crossed_up",
+      "left":  { "src": "close" },
+      "right": { "src": "rolling_high", "period": 20, "offset": 1 } }
+  ]
+}

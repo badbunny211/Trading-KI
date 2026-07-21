@@ -1,0 +1,112 @@
+# =============================================================
+#  Trading-KI  –  Master Configuration
+# =============================================================
+#  Every value here is tunable without touching Python code.
+#  KEEP live_trading = false until you have run at least
+#  2–4 weeks of profitable paper trading.
+# =============================================================
+
+mode:
+  # "paper" = simulated (safe, default)
+  # "demo"  = MT5 demo account (real broker, no real money)
+  # "live"  = REAL MONEY. Requires you to flip the safety switch below.
+  trading_mode: paper
+
+  # Extra guard: even when trading_mode = "live", nothing gets sent to the
+  # broker unless this flag is also true. Two-key launch.
+  live_execution_confirmed: false
+
+# ---- Instruments to monitor -----------------------------------
+symbols:
+  - EURUSD
+  - GBPUSD
+  - USDJPY
+  - XAUUSD        # Gold
+  - XAGUSD        # Silver
+
+# Which timeframes to analyze. Signals are only fired when higher
+# timeframe (trend) and lower timeframe (entry) agree.
+timeframes:
+  trend: H4       # H4 defines direction
+  entry: M15      # M15 defines the trigger
+
+# ---- Scheduler ------------------------------------------------
+schedule:
+  poll_interval_seconds: 300       # 5 minutes (matches M15 candle cadence)
+  news_refresh_minutes: 30
+  economic_calendar_lookahead_min: 60   # avoid trading X min before red news
+
+# ---- Risk management (HARD LIMITS – enforced in code) --------
+risk:
+  risk_per_trade_pct: 0.5          # % of account equity risked per trade
+  max_concurrent_positions: 3
+  max_daily_loss_pct: 2.0          # kill-switch: stop trading for the day
+  max_weekly_loss_pct: 5.0
+  min_rr_ratio: 1.5                # never take a trade with worse R:R
+  max_spread_pips:                 # skip trade if spread too wide
+    EURUSD: 2.0
+    GBPUSD: 3.0
+    USDJPY: 2.5
+    XAUUSD: 50.0                   # gold quoted in USD, 1 pip = 0.01
+    XAGUSD: 5.0
+  news_blackout_min_before: 15     # no new trades 15 min before red news
+  news_blackout_min_after: 15
+
+# ---- Signal / strategy tuning --------------------------------
+strategy:
+  # Trend filter
+  ema_fast: 20
+  ema_slow: 50
+  ema_trend: 200
+
+  # RSI
+  rsi_period: 14
+  rsi_oversold: 30
+  rsi_overbought: 70
+
+  # ATR (for stop-loss placement)
+  atr_period: 14
+  atr_sl_multiplier: 1.5           # SL = 1.5 * ATR from entry
+  atr_tp_multiplier: 3.0           # TP = 3.0 * ATR from entry  -> R:R = 2
+
+  # Which detectors must agree to fire a signal.
+  # Any listed detector that returns True contributes; the "min_confluence"
+  # value says how many must agree.
+  detectors:
+    - trend_ema
+    - rsi_reversal
+    - break_and_retest
+    - user_patterns          # user-defined patterns from patterns/*.json
+  min_confluence: 2
+
+# ---- News --------------------------------------------------
+news:
+  enabled: true
+  sources:
+    - forexfactory_calendar   # scraped, no API key
+    - newsapi                 # requires NEWSAPI_KEY in .env
+  # Currencies to track for high-impact news events
+  currencies: [USD, EUR, GBP, JPY, XAU]
+
+# ---- Notifications ----------------------------------------
+notifications:
+  channel: pushover                # pushover | telegram | email
+  send_signals: true
+  send_trades_opened: true
+  send_trades_closed: true
+  send_daily_summary: true
+  send_errors: true
+  priority_map:
+    signal: 0                      # -2..2, Pushover convention
+    trade_opened: 1
+    trade_closed: 0
+    error: 1
+    guard_triggered: 2             # emergency (bypasses quiet hours)
+
+# ---- Logging ----------------------------------------------
+logging:
+  level: INFO                      # DEBUG for verbose, INFO normal
+  file: logs/trading_ki.log
+  rotate_mb: 10
+  keep_files: 7
+  trade_journal: logs/trades.jsonl
