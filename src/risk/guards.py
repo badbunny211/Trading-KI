@@ -90,13 +90,25 @@ def check_max_positions(state: RiskState, cfg) -> GuardResult:
     return GuardResult(True)
 
 
-def check_spread(symbol: str, spread_pips: float, cfg) -> GuardResult:
-    caps = cfg.risk.get("max_spread_pips", {}) or {}
-    cap = caps.get(symbol)
-    if cap is None:
-        return GuardResult(True)
-    if spread_pips > cap:
-        return GuardResult(False, f"spread {spread_pips:.1f}p > cap {cap}p for {symbol}")
+def check_spread(symbol: str, spread_pips: float, cfg, spread_pct: float | None = None) -> GuardResult:
+    """Spread guard — checks both the legacy pips cap and the % cap.
+
+    ``spread_pct`` is the current spread as a percentage of price (0..100).
+    Only enforced when ``max_spread_pct`` is present in config.
+    """
+    caps_pips = cfg.risk.get("max_spread_pips", {}) or {}
+    cap_pips = caps_pips.get(symbol)
+    if cap_pips is not None and spread_pips > cap_pips:
+        return GuardResult(False, f"spread {spread_pips:.1f}p > cap {cap_pips}p for {symbol}")
+
+    caps_pct = cfg.risk.get("max_spread_pct", {}) or {}
+    if spread_pct is not None:
+        cap_pct = caps_pct.get(symbol, caps_pct.get("default"))
+        if cap_pct is not None and spread_pct > float(cap_pct):
+            return GuardResult(
+                False,
+                f"spread {spread_pct:.3f}% > cap {cap_pct}% for {symbol}",
+            )
     return GuardResult(True)
 
 
@@ -114,6 +126,7 @@ def gate_new_trade(
     symbol: str,
     spread_pips: float,
     news,
+    spread_pct: float | None = None,
 ) -> GuardResult:
     if state.kill_switch_engaged:
         return GuardResult(False, f"kill-switch engaged: {state.kill_reason}")
@@ -122,7 +135,7 @@ def gate_new_trade(
         (check_daily_loss(state, cfg), "daily_loss"),
         (check_weekly_loss(state, cfg), "weekly_loss"),
         (check_max_positions(state, cfg), "max_positions"),
-        (check_spread(symbol, spread_pips, cfg), "spread"),
+        (check_spread(symbol, spread_pips, cfg, spread_pct=spread_pct), "spread"),
         (check_news_blackout(symbol, news) if cfg.news.get("enabled") else GuardResult(True), "news"),
     ]:
         if not check.ok:
