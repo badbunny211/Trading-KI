@@ -1,46 +1,51 @@
 # Trading-KI
 
-Ein modularer Signal- und Trading-Bot für Major-FX + Gold/Silber. Läuft
-dauerhaft, prüft alle 5 Minuten neue Kurse, berücksichtigt aktuelle News,
-erkennt technische Muster (inklusive Deiner eigenen aus Chart-Bildern) und
-schickt Push-Benachrichtigungen via Pushover. Optional: Auto-Trading via
-MetaTrader 5.
+Ein modularer Signal- und Trading-Bot für **24/7-Märkte** — Crypto-Majors,
+Gold/Silber und FX. Läuft dauerhaft, holt Marktdaten via
+[TradingView MCP](https://github.com/atilaahmettaner/tradingview-mcp),
+erkennt die Regime aus dem Chart (Range / Trend / Against-the-Grain),
+prüft Confluence mit TradingView-Indikatoren und Deinen eigenen JSON-
+Mustern, respektiert harte Risk-Guards und schickt Push-Nachrichten via
+Pushover. Optional: Auto-Trading via MetaTrader 5 (FX/Metalle) — die
+Live-Türen liegen im Browser-Dashboard.
 
 > **Wichtig, bevor Du weiterliest:** Es gibt kein Trading-System, das
 > „immer gewinnt". Dieses Repo ist ein solides Grundgerüst mit klarer
 > Risikoführung — es macht Trading *disziplinierter*, nicht *risikofrei*.
-> Starte mit Papertrading. Wechsle erst auf ein Demo-Konto. Und danach
-> **nur mit Geld, dessen Verlust Du emotional wie finanziell tragen kannst.**
+> Starte mit Papertrading. Erst dann Demo. Und danach **nur mit Geld,
+> dessen Verlust Du emotional wie finanziell tragen kannst.**
 
 ---
 
-## Was das System kann
+## Highlights
 
-- **Multi-Timeframe-Analyse**: Trend auf H4, Einstieg auf M15.
-- **Konfluenz-Signale** aus mehreren Detektoren (EMA-Stack, RSI-Reversal,
-  Break-and-Retest) plus Deiner eigenen Muster.
-- **Nachrichten-Integration**: ForexFactory-Wirtschaftskalender (kein
-  API-Key) für die News-Blackout-Zone, optional NewsAPI für
-  Sentiment-Scoring.
-- **Harte Risk-Guards**: Tages-Loss-Limit, Wochen-Loss-Limit,
-  Max-Positionen, Spread-Cap, News-Blackout. Bei Auslösung → Kill-Switch
-  für den Rest des Tages.
-- **ATR-basierte SL/TP** mit Mindest-R:R.
-- **Pushover-Benachrichtigungen** für Signale, Trades, Fehler, Kill-Switch,
-  Tageszusammenfassung.
-- **Zwei Ausführungsmodi**: Paper (simuliert) und MT5 (real). Live-Trading
-  hat einen zusätzlichen manuellen Bestätigungsschalter (Zwei-Schlüssel-Prinzip).
+- **24/7 via TradingView MCP** — Crypto (BTC/ETH/SOL/BNB/XRP) läuft rund
+  um die Uhr; FX/Metalle wie gehabt.
+- **Chart-Regime-Erkennung** — Range / Trend / Against-the-Grain aus dem
+  Referenz-Schema, jeder Regime bringt sein eigenes Entry-, SL- und
+  TP-Rezept.
+- **Multi-Timeframe-Alignment** — Weekly → Daily → 4H → 1H → 15m,
+  Signal feuert nur, wenn die höheren Timeframes zustimmen.
+- **Confluence-Detektoren** — TV-Marktstruktur, RSI+MACD, TV-Recommendation,
+  MTF-Alignment, Chart-Regime, und Deine eigenen `patterns/*.json`.
+- **Harte Risk-Guards** — Tages-/Wochen-Loss-Limit, Max-Positionen,
+  Spread-Cap (in Pips und %), News-Blackout. Auslösen → Kill-Switch.
+- **BTC-Macro-Kontext** — vor jedem Alt-Setup steht der aktuelle
+  Bitcoin-Puls (Dominanz, 24h-Change, Assessment).
+- **Browser-Dashboard** auf http://127.0.0.1:8080/ — Live-Equity,
+  Positionen, Signal-Feed, Kill-Switch-Steuerung und der scharfe
+  Auto-Trading-Schalter.
+- **Vier-Türen-Prinzip für Live** — nichts wird real ausgeführt,
+  bis alle vier Türen bewusst offen sind.
 
 ## Was das System *nicht* kann
 
 - Keine „garantierten" Trades. Realistisch: 55–65 % Win-Rate bei sauberer
-  R:R-Struktur wäre schon ein sehr gutes Ergebnis.
-- Kein Machine Learning aus 5 Chart-Bildern. Was funktioniert: Ich lese
-  Deine Bilder und schreibe die Muster als Regeln in
-  `patterns/*.json` — die Engine matcht sie dann live.
-- Keine automatische Marktanalyse per LLM zur Laufzeit. Der News-Anteil
-  ist Kalender + Header-Sentiment. Wenn Du LLM-Analysen willst, ist das
-  ein späterer Ausbau.
+  R:R-Struktur.
+- Kein Machine Learning aus 5 Chart-Bildern. Was funktioniert: Deine
+  Bilder werden zu Regeln in `patterns/*.json` — die Engine matcht sie.
+- Historische Backtests laufen nicht in dieser Loop; dafür ist die MCP
+  mit `backtest_strategy` / `walk_forward_backtest_strategy` da.
 
 ---
 
@@ -54,9 +59,10 @@ source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-Auf **macOS/Linux** wird das Paket `MetaTrader5` nicht installiert —
-das ist ok, das Signal-System läuft mit einem `MockFeed`. Für echtes
-MT5 brauchst Du eine **Windows-Maschine mit installiertem MT5-Terminal**.
+Der TradingView-MCP-Client (`tradingview-mcp-server`) ist die Default-
+Datenquelle und funktioniert auf **allen OS ohne Broker-Konto**.
+`MetaTrader5` wird nur auf Windows installiert — dort brauchst Du das
+MT5-Terminal für echtes Auto-Trading.
 
 ### 2. Secrets
 
@@ -67,23 +73,25 @@ cp .env.example .env
 
 Benötigt:
 
-- **Pushover**: Account anlegen auf https://pushover.net, Handy-App laden,
-  eine neue *Application* erstellen. Du bekommst einen `API Token` (=`PUSHOVER_TOKEN`)
-  und Deinen `User Key` (=`PUSHOVER_USER`).
-- **MT5** (nur wenn Du echtes Trading willst): Login, Passwort, Server-Name
-  vom Broker. Fang mit einem **Demo-Konto** an.
-- Optional: `NEWSAPI_KEY` (kostenlos auf newsapi.org).
+- **Pushover**: Account anlegen auf https://pushover.net, App laden,
+  eine neue *Application* erstellen → `PUSHOVER_TOKEN` + `PUSHOVER_USER`.
+- **MT5** (nur für echtes Auto-Trading FX/Metalle): Login, Passwort,
+  Server-Name vom Broker. Fang mit einem **Demo-Konto** an.
+- Optional: `NEWSAPI_KEY` (kostenlos auf newsapi.org),
+  `MARKETAUX_API_TOKEN` (für Crypto-News via TV-MCP).
 
 ### 3. Konfiguration prüfen
 
-`config.yaml` durchgehen. Die Defaults sind konservativ:
+`config.yaml` durchgehen. Defaults sind konservativ:
 
-- `trading_mode: paper`
-- `live_execution_confirmed: false`
-- `risk_per_trade_pct: 0.5`
-- `max_daily_loss_pct: 2.0`
+- `data.source: tradingview_mcp`
+- `mode.trading_mode: paper`
+- `mode.live_execution_confirmed: false`
+- `risk.risk_per_trade_pct: 0.5`
+- `risk.max_daily_loss_pct: 2.0`
+- Symbols: `BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT, XRPUSDT, XAUUSD, EURUSD`
 
-Nichts davon ändern, bis Du Wochen Paper-Trading gesehen hast.
+Nichts davon anheben, bis Du Wochen Paper-Trading gesehen hast.
 
 ### 4. Start
 
@@ -91,21 +99,37 @@ Nichts davon ändern, bis Du Wochen Paper-Trading gesehen hast.
 python -m src.main
 ```
 
-Der Prozess läuft dauerhaft. Log unter `logs/trading_ki.log`, Trade-Journal
-unter `logs/trades.jsonl`.
+Prozess läuft dauerhaft. Log unter `logs/trading_ki.log`, Trade-Journal
+`logs/trades.jsonl`. Browser: **http://127.0.0.1:8080/**.
 
 ---
 
-## Vom Paper-Trading zum Live-Trading
+## Vier-Türen-Prinzip für Live-Trading
 
-**Die drei Türen zum Live-Konto** — alle drei müssen bewusst geöffnet werden:
+**Alle vier Türen müssen bewusst geöffnet werden — jede eine bewusste Tat:**
 
 1. `config.yaml` → `mode.trading_mode: live`
-2. `config.yaml` → `mode.live_execution_confirmed: true`  ← der „scharfe" Schalter
-3. `.env` → echte MT5-Zugangsdaten (nicht die Demo).
+2. `config.yaml` → `mode.live_execution_confirmed: true`
+3. `.env` → echte MT5-Zugangsdaten (nicht die Demo)
+4. Browser-Dashboard → Klick auf **Auto-Trading AN**
 
-Fehlt einer der drei, bleibt das System bei Signalen und Paper-Fills.
+Fehlt eine Tür, produziert das System nur Signale und Paper-Fills.
 Das ist Absicht.
+
+---
+
+## Chart-Regime — was passiert wann
+
+Aus dem Referenz-Schema stammen die drei Regime:
+
+| Regime            | Entry-Idee                              | SL                     | TP                     |
+|-------------------|-----------------------------------------|------------------------|------------------------|
+| **Range**         | Long an Support, Short an Resistance    | 0.5·ATR hinter S/R     | Gegenüberliegendes S/R |
+| **Trend**         | Pullback in die 50-EMA, Richtung H4/D   | 1.5·ATR hinter Entry   | 3.0·ATR vor Entry      |
+| **Against-Grain** | Fade RSI-Extremwert (nur wenn erlaubt)  | 1.5·ATR                | 3.0·ATR (kleine Größe) |
+
+`config.yaml → strategy.regime.against_grain_ok: false` schließt
+Counter-Trend-Trades komplett aus (Default).
 
 ---
 
@@ -114,8 +138,9 @@ Das ist Absicht.
 1. Schick mir ein Bild mit dem Setup.
 2. Ich schreibe daraus eine Regel-Datei nach `patterns/<name>.json`
    (Format siehe `patterns/README.md`).
-3. Beim nächsten Poll ist die Regel aktiv. Wenn sie matcht,
-   kommt sofort eine Pushover-Nachricht.
+3. Beim nächsten Poll ist die Regel aktiv. Wenn sie zum Regime passt,
+   erhöht sie die Confluence — bei ausreichend Konfluenz kommt sofort
+   eine Pushover-Nachricht.
 
 Beispiel `patterns/example_gold_break_asia_high.json` liegt bei.
 
@@ -127,7 +152,8 @@ Beispiel `patterns/example_gold_break_asia_high.json` liegt bei.
 python -m pytest -q
 ```
 
-Es gibt Tests für die Indikatoren, den Pattern-DSL und die Risk-Guards.
+Es gibt Tests für Indikatoren, User-Pattern-DSL, Risk-Guards, den
+TradingView-Feed-Adapter, den Chart-Analyzer und den Dashboard-State.
 Neue Detektoren oder Muster → neuer Test.
 
 ---
@@ -143,12 +169,15 @@ Trading-KI/
 │   ├── main.py                     Scheduler + Orchestrierung
 │   ├── config.py                   YAML + .env laden
 │   ├── data/
+│   │   ├── tradingview_feed.py     TV-MCP-Client (Default, 24/7)
 │   │   ├── mt5_feed.py             MT5-Live-Feed + MockFeed
 │   │   └── news_feed.py            ForexFactory + NewsAPI
 │   ├── analysis/
-│   │   ├── indicators.py           EMA / RSI / ATR / MACD
+│   │   ├── indicators.py           EMA / RSI / ATR / MACD (Legacy)
 │   │   ├── patterns.py             trend_ema / rsi_reversal / break-and-retest
-│   │   └── signal.py               Konfluenz + Signalbau
+│   │   ├── signal.py               Legacy-Signalbau (MT5-Pfad)
+│   │   ├── chart_analyzer.py       Regime-Erkennung + Chart-Read
+│   │   └── tv_signal.py            TV-Signalbau (Default)
 │   ├── patterns_engine/
 │   │   └── user_patterns.py        JSON-Regel-DSL
 │   ├── risk/
@@ -157,8 +186,11 @@ Trading-KI/
 │   ├── execution/
 │   │   ├── paper.py                Simulator
 │   │   └── mt5_broker.py           Echte Orders
-│   └── notify/
-│       └── pushover.py             Push-Nachrichten
+│   ├── notify/
+│   │   └── pushover.py             Push-Nachrichten
+│   └── dashboard/
+│       ├── state.py                Threadsicherer In-Memory-State
+│       └── server.py               HTTP-Server (stdlib) + HTML/JS
 ├── patterns/                       Deine Muster (JSON)
 ├── logs/
 └── tests/
@@ -168,19 +200,19 @@ Trading-KI/
 
 ## Roadmap
 
-- [ ] Backtester (bekommt historische Bars, spielt die Strategie durch)
+- [ ] Backtester (bekommt historische Bars via MCP-Backtest-Tool)
 - [ ] Trailing-Stop-Logik
-- [ ] Session-Filter (nur London-/NY-Overlap traden)
-- [ ] Dashboard (equity-curve, current trades, kill-switch state)
+- [ ] Session-Filter (nur London-/NY-Overlap für FX; Crypto immer)
 - [ ] Telegram als zusätzlicher Notification-Kanal
-- [ ] Optional: LLM-Chart-Analyse in einer separaten „scout"-Loop
+- [ ] Optional: LLM-Chart-Analyse als eigenständige "Scout"-Loop
 
 ---
 
 ## Haftungsausschluss
 
 Software wird „wie besehen" bereitgestellt. Trading mit Hebel kann zum
-Totalverlust führen. Die Autoren dieses Codes übernehmen keinerlei Haftung
-für Handelsverluste. Verwende das System zuerst auf einem Demo-Konto,
-verstehe den Code, und schalte Live-Trading erst frei, wenn Du die
-Strategie über einen aussagekräftigen Zeitraum profitabel geführt hast.
+Totalverlust führen. Die Autoren dieses Codes übernehmen keinerlei
+Haftung für Handelsverluste. Verwende das System zuerst auf einem
+Demo-Konto, verstehe den Code, und schalte Live-Trading erst frei, wenn
+Du die Strategie über einen aussagekräftigen Zeitraum profitabel geführt
+hast.

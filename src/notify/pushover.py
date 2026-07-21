@@ -42,9 +42,11 @@ class Notifier:
         r.raise_for_status()
 
     # ---- semantic helpers ---------------------------------------------
-    def signal(self, s: Signal) -> None:
+    def signal(self, s: Signal, extra: str = "") -> None:
         title = f"[{s.symbol}] {s.direction.upper()} — signal"
         message = _format_signal(s)
+        if extra:
+            message = f"{extra}\n\n{message}"
         self._send(title, message, kind="signal")
 
     def trade_opened(self, s: Signal, lots: float) -> None:

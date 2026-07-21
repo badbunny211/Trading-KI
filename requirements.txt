@@ -1,10 +1,16 @@
-# Data & MT5
-MetaTrader5==5.0.45           # Windows only; on Linux run the analysis part only
+# Trading-KI runtime dependencies
+# =============================================================
+# Default data source is TradingView MCP (24/7 markets, crypto + FX + metals).
+# MetaTrader5 is only required on Windows for live/demo brokered execution.
+
+# Data (optional per data.source in config.yaml)
+MetaTrader5==5.0.45; sys_platform == "win32"
+tradingview-mcp-server>=0.7.0
 pandas>=2.0
 numpy>=1.24
 pytz
 
-# Technical analysis
+# Technical analysis (legacy pandas path)
 pandas-ta>=0.3.14b0
 
 # HTTP / APIs / News
