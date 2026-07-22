@@ -1,10 +1,12 @@
-"""Pushover notifications.
+"""Pushover notifications — Handy-Push für Trades, Signale, Alerts.
 
 Docs: https://pushover.net/api
 
-A single POST to /1/messages.json. Attachments (charts) are optional. On
-network failure we retry with exponential backoff up to 3 times so a
-short outage doesn't drop a trade alert.
+Ein POST auf /1/messages.json. Bei Netzwerkfehler kurzer Retry-Backoff
+(bis zu 3 Versuche) damit ein kurzer Aussetzer keinen Trade-Alarm
+schluckt. Der aktuelle Konfigurations- und Sende-Status wird in den
+Dashboard-State geschrieben, damit im Browser sichtbar ist ob das Handy
+tatsächlich alarmiert wird.
 """
 
 from __future__ import annotations
@@ -22,24 +24,61 @@ API = "https://api.pushover.net/1/messages.json"
 
 
 class Notifier:
-    def __init__(self, cfg) -> None:
+    def __init__(self, cfg, state=None) -> None:
         self.cfg = cfg
+        self.state = state                    # optional DashboardState hook
         self.token = cfg.secrets.pushover_token
         self.user = cfg.secrets.pushover_user
         self.enabled = bool(self.token and self.user)
+        self._sends_ok = 0
+        self._sends_failed = 0
         if not self.enabled:
-            logger.warning("Pushover disabled — set PUSHOVER_TOKEN and PUSHOVER_USER in .env")
+            logger.warning(
+                "Pushover disabled — set PUSHOVER_TOKEN and PUSHOVER_USER in .env "
+                "to receive push notifications on your phone."
+            )
+        if self.state is not None:
+            self.state.update_notifier(configured=self.enabled)
 
-    @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=2, max=10), reraise=False)
+    # ---- infra ---------------------------------------------------------
+    @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=2, max=10), reraise=True)
     def _post(self, data: dict[str, Any], attachment: Path | None = None) -> None:
-        if not self.enabled:
-            logger.debug(f"(pushover disabled) would send: {data.get('title')}: {data.get('message')}")
-            return
         files = None
         if attachment and attachment.exists():
             files = {"attachment": ("chart.png", attachment.open("rb"), "image/png")}
         r = requests.post(API, data=data, files=files, timeout=10)
         r.raise_for_status()
+
+    def _send(self, title: str, message: str, kind: str, attachment: Path | None = None) -> bool:
+        prio = int(self.cfg.notifications.get("priority_map", {}).get(kind, 0))
+        if not self.enabled:
+            logger.debug(f"(pushover disabled) would send [{kind}] {title}: {message}")
+            if self.state is not None:
+                self.state.note_notifier_send(kind, title, ok=False, error="not configured")
+            return False
+        data = {
+            "token":    self.token,
+            "user":     self.user,
+            "title":    title,
+            "message":  message,
+            "priority": prio,
+        }
+        if prio == 2:
+            data["retry"] = 60
+            data["expire"] = 3600
+        try:
+            self._post(data, attachment=attachment)
+            self._sends_ok += 1
+            logger.info(f"pushover: sent [{kind}] {title}")
+            if self.state is not None:
+                self.state.note_notifier_send(kind, title, ok=True)
+            return True
+        except Exception as e:
+            self._sends_failed += 1
+            logger.error(f"pushover: failed [{kind}] {title}: {e}")
+            if self.state is not None:
+                self.state.note_notifier_send(kind, title, ok=False, error=str(e))
+            return False
 
     # ---- semantic helpers ---------------------------------------------
     def signal(self, s: Signal, extra: str = "") -> None:
@@ -72,24 +111,16 @@ class Notifier:
             kind="signal",
         )
 
-    def _send(self, title: str, message: str, kind: str, attachment: Path | None = None) -> None:
-        prio = int(self.cfg.notifications.get("priority_map", {}).get(kind, 0))
-        data = {
-            "token":    self.token,
-            "user":     self.user,
-            "title":    title,
-            "message":  message,
-            "priority": prio,
-        }
-        if prio == 2:
-            # emergency priority requires retry & expire
-            data["retry"] = 60
-            data["expire"] = 3600
-        try:
-            self._post(data, attachment=attachment)
-            logger.info(f"pushover: sent [{kind}] {title}")
-        except Exception as e:
-            logger.error(f"pushover: failed to send {kind}: {e}")
+    def test(self) -> bool:
+        """Manuelle Test-Push (aus dem Dashboard-Button)."""
+        return self._send(
+            "Trading-KI Test-Push",
+            "Wenn Du das hier auf dem Handy siehst, ist Pushover korrekt "
+            "konfiguriert. Du bekommst ab jetzt Signale, geöffnete und "
+            "geschlossene Trades, Kill-Switch-Events und tägliche "
+            "Zusammenfassung.",
+            kind="signal",
+        )
 
 
 def _format_signal(s: Signal) -> str:

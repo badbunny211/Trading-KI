@@ -33,10 +33,11 @@ from loguru import logger
 
 from .analysis.signal import build_signal
 from .analysis.tv_signal import build_tv_signal
-from .analysis.chart_analyzer import ChartRead
+from .analysis.chart_analyzer import ChartRead, analyze as analyze_chart
+from .analysis.day_ranker import rank_symbol, build_summary, Ranked
 from .config import Config, effective_live, load_config
 from .dashboard.server import start_dashboard
-from .dashboard.state import DashboardState, SymbolCard
+from .dashboard.state import BrokerStatus, DashboardState, SymbolCard
 from .data.news_feed import NewsFeed
 from .data.tradingview_feed import TradingViewFeed, build_feed as build_tv_feed
 from .execution.paper import PaperBroker
@@ -51,15 +52,24 @@ class Engine:
         self.cfg = cfg
         self.feed = build_tv_feed(cfg)
         self.news = NewsFeed(cfg)
-        self.notifier = Notifier(cfg)
-        self.user_patterns = load_patterns(cfg.root / "patterns")
         self.state = DashboardState()
+        # Notifier gets the state so it can publish push status live.
+        self.notifier = Notifier(cfg, state=self.state)
+        self.user_patterns = load_patterns(cfg.root / "patterns")
 
         self.live = effective_live(cfg)
         if self.live:
             from .execution.mt5_broker import MT5Broker
             self.broker: object = MT5Broker(cfg)
-            self.broker.connect()  # type: ignore[attr-defined]
+            try:
+                self.broker.connect()  # type: ignore[attr-defined]
+            except Exception as e:
+                logger.error(f"MT5 connect failed: {e!r}")
+                self.state.set_broker(BrokerStatus(
+                    kind="mt5", connected=False, last_error=str(e),
+                ))
+                raise
+            self._publish_broker_status()
             logger.warning("LIVE trading confirmed in config — awaits dashboard AUTO switch too.")
         else:
             journal = cfg.root / cfg.logging_cfg.get("trade_journal", "logs/trades.jsonl")
@@ -67,6 +77,10 @@ class Engine:
                 starting_equity=10_000.0,
                 journal_path=journal,
             )
+            self.state.set_broker(BrokerStatus(
+                kind="paper", connected=True, broker="Paper Broker",
+                server="in-process", balance=10_000.0, currency="USD",
+            ))
             logger.info(f"paper mode — starting equity 10 000 USD, journal={journal}")
 
         self.risk_state = G.new_state(self.broker.account_equity())  # type: ignore[attr-defined]
@@ -162,21 +176,41 @@ class Engine:
             logger.warning(f"daily summary failed: {e}")
 
     def _tick(self) -> None:
+        # Dashboard-driven side-effects first
         if self.state.consume_kill_release():
             if self.risk_state.kill_switch_engaged:
                 logger.warning("dashboard released kill-switch")
                 self.state.log_event("guard", "kill-switch released via dashboard")
             self.risk_state.kill_switch_engaged = False
             self.risk_state.kill_reason = ""
+        if self.state.consume_test_push():
+            ok = self.notifier.test()
+            self.state.log_event("dashboard", f"test push {'sent' if ok else 'failed'}")
+        if self.state.consume_mt5_ping():
+            self._publish_broker_status()
+            self.state.log_event("dashboard", "MT5 status refreshed")
         if self.state.emergency_stopped:
             self.risk_state.kill_switch_engaged = True
             self.risk_state.kill_reason = "EMERGENCY_STOP"
             return
+
         try:
             equity = self.broker.account_equity()  # type: ignore[attr-defined]
             G.roll_over(self.risk_state, equity)
+            # Session state to state + rank booster
+            sess = G.check_session(self.cfg)
+            session_open = sess.ok
+            session_name = "London/NY" if session_open else "Closed"
+            self.state.set_session(open_=session_open, name=session_name,
+                                   reason=sess.reason if not session_open else "")
+
+            ranked_items: list[Ranked] = []
             for symbol in self.cfg.symbols:
-                self._process_symbol(symbol)
+                r = self._process_symbol(symbol, session_open=session_open,
+                                         session_name=session_name)
+                if r is not None:
+                    ranked_items.append(r)
+            self.state.set_ranking(build_summary(ranked_items))
             self._publish_account(equity)
         except Exception as e:
             logger.exception(f"tick failed: {e}")
@@ -184,7 +218,8 @@ class Engine:
             self.state.log_event("error", f"tick: {e!r}")
 
     # ---- per-symbol -------------------------------------------------------
-    def _process_symbol(self, symbol: str) -> None:
+    def _process_symbol(self, symbol: str, session_open: bool = True,
+                        session_name: str | None = None) -> Ranked | None:
         cfg = self.cfg
         tf_entry = cfg.timeframes["entry"]
 
@@ -202,7 +237,7 @@ class Engine:
         except Exception as e:
             logger.warning(f"{symbol}: data fetch failed: {e}")
             self.state.log_event("error", f"{symbol}: data fetch failed: {e!r}")
-            return
+            return None
 
         # 1. mark-to-market paper positions
         if isinstance(self.broker, PaperBroker):
@@ -232,6 +267,7 @@ class Engine:
                 logger.debug(f"{symbol}: sentiment failed: {e}")
 
         # 3. signal + chart read
+        ranked: Ranked | None = None
         if use_tv:
             signal, read = build_tv_signal(
                 symbol=symbol, snapshot=snap, mtf=mtf, cfg=cfg,
@@ -245,6 +281,14 @@ class Engine:
                 except Exception as e:
                     logger.debug(f"{symbol}: intraday fetch failed: {e!r}")
             self._publish_card(symbol, snap.price, read, series=series)
+            # Always rank (even when signal is None) so the dashboard
+            # can display "why this symbol didn't make the cut today".
+            ranked = rank_symbol(
+                symbol,
+                snapshot=snap, mtf=mtf, read=read, cfg=cfg,
+                spread_pct=getattr(info, "spread_pct", None),
+                session_open=session_open, session_name=session_name,
+            )
         else:
             signal = build_signal(
                 symbol=symbol,
@@ -254,7 +298,7 @@ class Engine:
             read = None
 
         if signal is None:
-            return
+            return ranked
 
         # 4. guards
         gate = G.gate_new_trade(
@@ -270,7 +314,7 @@ class Engine:
             self.state.log_event("guard", f"{symbol}: {gate.reason}")
             if self.cfg.notifications.get("send_signals", True):
                 self.notifier.guard(f"{symbol}: {gate.reason}")
-            return
+            return ranked
 
         # 5. size
         lots = calc_lot_size(
@@ -282,7 +326,7 @@ class Engine:
         )
         if lots <= 0:
             logger.info(f"{symbol}: lot size 0 — skipping")
-            return
+            return ranked
 
         # 6. notify + (maybe) execute
         if cfg.notifications.get("send_signals", True):
@@ -317,6 +361,41 @@ class Engine:
                                      f"{symbol} {signal.direction} {lots} lot (paper)")
                 if cfg.notifications.get("send_trades_opened", True):
                     self.notifier.trade_opened(signal, lots)
+        return ranked
+
+    # ---- broker status ---------------------------------------------------
+    def _publish_broker_status(self) -> None:
+        """Refresh MT5 (or Paper) broker status into the dashboard state."""
+        if isinstance(self.broker, PaperBroker):
+            self.state.set_broker(BrokerStatus(
+                kind="paper", connected=True, broker="Paper Broker",
+                server="in-process",
+                balance=float(self.broker.account_equity()),
+                currency=self.broker.account_currency(),
+            ))
+            return
+        # MT5 path — pull account info live.
+        try:
+            import MetaTrader5 as mt5  # type: ignore
+            acc = mt5.account_info()
+            if acc is None:
+                self.state.set_broker(BrokerStatus(
+                    kind="mt5", connected=False,
+                    last_error=f"account_info None: {mt5.last_error()!r}",
+                ))
+                return
+            self.state.set_broker(BrokerStatus(
+                kind="mt5", connected=True,
+                broker=str(getattr(acc, "company", "") or ""),
+                server=str(getattr(acc, "server", "") or ""),
+                login=int(getattr(acc, "login", 0) or 0) or None,
+                balance=float(getattr(acc, "balance", 0.0) or 0.0),
+                currency=str(getattr(acc, "currency", "USD") or "USD"),
+            ))
+        except Exception as e:
+            self.state.set_broker(BrokerStatus(
+                kind="mt5", connected=False, last_error=str(e),
+            ))
 
     # ---- dashboard publishing --------------------------------------------
     def _publish_card(

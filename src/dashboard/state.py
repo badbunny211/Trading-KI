@@ -27,6 +27,35 @@ class SymbolCard:
     updated_at: str = ""
     intraday: list[list[float]] = field(default_factory=list)
     day_change_pct: float | None = None
+    # New — ranker output for the "Today's Focus" panel.
+    grade: str = ""              # "A" | "B" | "C" | "D" | ""
+    grade_score: float = 0.0     # 0..1
+    grade_reasons: list[str] = field(default_factory=list)
+
+
+@dataclass
+class BrokerStatus:
+    kind: str = "paper"          # "paper" | "mt5"
+    connected: bool = False
+    broker: str = ""             # e.g. "IC Markets"
+    server: str = ""             # e.g. "ICMarkets-Demo02"
+    login: int | None = None
+    balance: float | None = None
+    currency: str = "USD"
+    last_error: str = ""
+    last_ping_at: str = ""
+
+
+@dataclass
+class NotifierStatus:
+    channel: str = "pushover"
+    configured: bool = False
+    sends_ok: int = 0
+    sends_failed: int = 0
+    last_send_at: str = ""
+    last_send_kind: str = ""
+    last_send_title: str = ""
+    last_error: str = ""
 
 
 @dataclass
@@ -45,6 +74,13 @@ class Snapshot:
     symbols: dict[str, SymbolCard] = field(default_factory=dict)
     events: list[dict[str, Any]] = field(default_factory=list)
     signals: list[dict[str, Any]] = field(default_factory=list)
+    top_pick: dict[str, Any] | None = None
+    ranked: list[dict[str, Any]] = field(default_factory=list)
+    broker: BrokerStatus = field(default_factory=BrokerStatus)
+    notifier: NotifierStatus = field(default_factory=NotifierStatus)
+    session_open: bool = True
+    session_name: str = "London"
+    session_reason: str = ""
 
 
 class DashboardState:
@@ -58,6 +94,8 @@ class DashboardState:
         self._auto_trading_on = False
         self._kill_release_requested = False
         self._emergency_stop = False
+        self._test_push_requested = False
+        self._mt5_ping_requested = False
 
     # ---- writer side (engine) ---------------------------------------------
     def set_meta(self, *, trading_mode: str, live_execution_confirmed: bool) -> None:
@@ -82,6 +120,59 @@ class DashboardState:
         with self._lock:
             card.updated_at = _now()
             self._snap.symbols[card.symbol] = card
+
+    def set_ranking(self, summary: dict[str, Any]) -> None:
+        with self._lock:
+            self._snap.top_pick = summary.get("top_pick")
+            self._snap.ranked = list(summary.get("ranked") or [])
+            # Copy grade back into each symbol card if present
+            for r in self._snap.ranked:
+                sym = r.get("symbol")
+                card = self._snap.symbols.get(sym)
+                if card:
+                    card.grade = r.get("grade", "")
+                    card.grade_score = float(r.get("score", 0.0))
+                    card.grade_reasons = list(r.get("reasons") or [])
+
+    def set_broker(self, status: BrokerStatus) -> None:
+        with self._lock:
+            self._snap.broker = status
+
+    def update_notifier(self, *, configured: bool | None = None,
+                        sends_ok: int | None = None, sends_failed: int | None = None,
+                        last_send_kind: str | None = None,
+                        last_send_title: str | None = None,
+                        last_error: str | None = None) -> None:
+        with self._lock:
+            n = self._snap.notifier
+            if configured is not None: n.configured = configured
+            if sends_ok is not None: n.sends_ok = sends_ok
+            if sends_failed is not None: n.sends_failed = sends_failed
+            if last_send_kind is not None:
+                n.last_send_kind = last_send_kind
+                n.last_send_at = _now()
+            if last_send_title is not None: n.last_send_title = last_send_title
+            if last_error is not None: n.last_error = last_error
+
+    def note_notifier_send(self, kind: str, title: str, ok: bool, error: str = "") -> None:
+        with self._lock:
+            n = self._snap.notifier
+            if ok:
+                n.sends_ok += 1
+                n.last_error = ""
+            else:
+                n.sends_failed += 1
+                if error:
+                    n.last_error = error
+            n.last_send_kind = kind
+            n.last_send_title = title
+            n.last_send_at = _now()
+
+    def set_session(self, *, open_: bool, name: str, reason: str = "") -> None:
+        with self._lock:
+            self._snap.session_open = open_
+            self._snap.session_name = name
+            self._snap.session_reason = reason
 
     def log_event(self, kind: str, message: str) -> None:
         with self._lock:
@@ -112,6 +203,15 @@ class DashboardState:
                 "symbols": {k: v.__dict__ for k, v in self._snap.symbols.items()},
                 "events": list(self._events),
                 "signals": list(self._signals),
+                "top_pick": self._snap.top_pick,
+                "ranked": self._snap.ranked,
+                "broker": self._snap.broker.__dict__,
+                "notifier": self._snap.notifier.__dict__,
+                "session": {
+                    "open": self._snap.session_open,
+                    "name": self._snap.session_name,
+                    "reason": self._snap.session_reason,
+                },
             }
 
     # ---- control-plane ----------------------------------------------------
@@ -144,6 +244,26 @@ class DashboardState:
     def emergency_stopped(self) -> bool:
         with self._lock:
             return self._emergency_stop
+
+    def request_test_push(self) -> None:
+        with self._lock:
+            self._test_push_requested = True
+
+    def consume_test_push(self) -> bool:
+        with self._lock:
+            v = self._test_push_requested
+            self._test_push_requested = False
+            return v
+
+    def request_mt5_ping(self) -> None:
+        with self._lock:
+            self._mt5_ping_requested = True
+
+    def consume_mt5_ping(self) -> bool:
+        with self._lock:
+            v = self._mt5_ping_requested
+            self._mt5_ping_requested = False
+            return v
 
 
 def _now() -> str:

@@ -404,6 +404,8 @@ def _mock_snapshot(symbol: str, exchange: str, timeframe: str) -> TVSnapshot:
         "BNBUSDT": 580.0, "XRPUSDT": 0.53, "ADAUSDT": 0.42,
         "XAUUSD": 2_350.0, "XAGUSD": 30.0,
         "EURUSD": 1.10, "GBPUSD": 1.27, "USDJPY": 155.0,
+        "AUDUSD": 0.66, "USDCAD": 1.36, "USDCHF": 0.89,
+        "NZDUSD": 0.60, "EURJPY": 170.0, "GBPJPY": 197.0,
     }.get(symbol, 100.0)
     wobble = ((seed % 200) - 100) / 100.0 * price * 0.01
     close = price + wobble
