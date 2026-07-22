@@ -85,7 +85,20 @@ risk:
   max_concurrent_positions: 3
   max_daily_loss_pct: 2.0           # kill-switch: stop trading for the day
   max_weekly_loss_pct: 5.0
-  min_rr_ratio: 1.5                 # never take a trade with worse R:R
+  # 4:1 Reward-to-Risk gate → 80 % Gewinn / 20 % Verlust pro Trade-Idee.
+  # Signale mit schlechterem Verhaeltnis werden hart verworfen.
+  min_rr_ratio: 4.0
+  # SL darf nie weiter als max_sl_pips vom Entry entfernt sein — cappt
+  # ausufernde ATR-Ausschlaege. Fehlt ein Symbol, greift `default`.
+  max_sl_pips:
+    default: 30
+    EURUSD: 30
+    GBPUSD: 30
+    USDJPY: 30
+    AUDUSD: 30
+    USDCAD: 30
+    USDCHF: 30
+    XAUUSD: 30           # Gold: hier ist 1 pip = 0.10 USD → 30 pips = 3.00 USD
   # Spread-Cap in klassischen FX-Pips (used when broker gives us pips)
   max_spread_pips:
     EURUSD: 2.0
@@ -120,8 +133,11 @@ strategy:
   rsi_overbought: 70
 
   atr_period: 14
-  atr_sl_multiplier: 1.5            # SL = 1.5 * ATR from entry
-  atr_tp_multiplier: 3.0            # TP = 3.0 * ATR from entry  -> R:R = 2
+  # SL 1.5·ATR gecappt bei max_sl_pips (30). TP = 4·SL → R:R 4:1.
+  # atr_tp_multiplier ist rein informativ — der Chart-Analyzer nutzt
+  # `min_rr_ratio` als harten Multiplikator.
+  atr_sl_multiplier: 1.5
+  atr_tp_multiplier: 6.0            # 1.5 * 4 = 6.0  -> R:R 4:1
 
   # Detektoren die zustimmen müssen (min_confluence).
   # Für data.source = tradingview_mcp sind die tv_*-Detektoren aktiv.

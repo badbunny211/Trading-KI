@@ -140,6 +140,24 @@ Erster Test: `python -m src.main` starten. Im Log muss stehen:
 `initialize failed`, prüfe: Terminal läuft, "Algo Trading" ist an,
 Credentials sind für **dieses** Server-Profil ausgestellt.
 
+### Deine Credentials sicher einrichten
+
+`Login`, `Passwort` und `Server`-Name sind sensibel — mit allen drei
+kann jemand auf deinem Konto handeln. Regeln:
+
+1. **Nur in `.env`** — die Datei ist per `.gitignore` ausgeschlossen und
+   verlässt nie den Rechner.
+2. **Nicht in Chat / GitHub / Screenshots posten.** Auch Demo-Konten
+   nicht — jemand kann darüber deinen Broker-Namen und dein Verhalten
+   analysieren.
+3. **Nicht in `config.yaml`.** Diese Datei wird committet.
+4. Wenn du versehentlich etwas geleakt hast: Broker anrufen und
+   Passwort zurücksetzen. Bei MT5 geht das direkt im Terminal
+   (Rechtsklick auf Konto → „Passwort ändern").
+5. **Für Live-Konten**: separate Passwort-Manager (Bitwarden/1Password),
+   und behalte `trading_mode: paper` in der Config bis du wirklich
+   sicher bist.
+
 ---
 
 ## Vier-Türen-Prinzip für Live-Trading
@@ -156,6 +174,22 @@ Der Config-Validator wirft schon beim Start einen Fehler, wenn Du
 `live` + `confirmed=true` ohne Credentials in `.env` startest.
 
 ---
+
+## Risk-Shape · SL / TP
+
+Zwei harte Regeln formen jeden Trade:
+
+- **SL maximal 30 Pips** vom Entry. Der ATR-basierte SL wird
+  automatisch gecappt (`config.yaml → risk.max_sl_pips`, pro Symbol).
+  Ein zusätzlicher Guard blockt jede Order, die diese Grenze reißt.
+- **R:R exakt 4:1** — der Chart-Analyzer setzt TP als `4 × SL-Distanz`
+  in Trend- und Against-Grain-Setups. Im Range-Regime nutzt er die
+  gegenüberliegende S/R-Kante, sofern das ≥ 4:1 ist; sonst wird das
+  Signal verworfen.
+
+Das entspricht der 80/20-Idee: pro Trade riskierst du 1 Einheit
+Verlust für 4 Einheiten Gewinn. Bei 55 % Trefferquote ist das schon
+statistisch profitabel.
 
 ## Chart-Regime — was passiert wann
 

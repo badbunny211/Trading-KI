@@ -83,6 +83,9 @@ def analyze(snapshot, mtf, cfg, macro: dict[str, Any] | None = None) -> ChartRea
     read.tf_bias = mtf.bias_per_tf if mtf else {}
     read.macro_note = macro_note
 
+    # SL-Cap + hartes R:R (default 4:1 aus config.risk.min_rr_ratio).
+    apply_risk_shape(read, snapshot.symbol, cfg)
+
     # Composite score guard
     min_score = float(cfg.strategy.get("chart_analysis", {}).get("min_score", 0.6))
     if read.direction and read.confidence < min_score:
@@ -92,6 +95,58 @@ def analyze(snapshot, mtf, cfg, macro: dict[str, Any] | None = None) -> ChartRea
         read.direction = ""
     _ = price  # kept for future use (VWAP delta, etc.)
     return read
+
+
+# ---------------------------------------------------------------------------
+# SL/TP shaping — max_sl_pips cap + forced R:R
+# ---------------------------------------------------------------------------
+def pip_size_for(symbol: str) -> float:
+    """Return the pip size for a symbol (mirrors execution.paper)."""
+    sym = symbol.upper()
+    if "JPY" in sym:
+        return 0.01
+    if sym == "XAUUSD":
+        return 0.10
+    if sym == "XAGUSD":
+        return 0.01
+    return 0.0001
+
+
+def apply_risk_shape(read: "ChartRead", symbol: str, cfg) -> None:
+    """Cap SL distance at ``risk.max_sl_pips`` and force TP to ``min_rr_ratio``·SL.
+
+    Mutates ``read`` in place. When no plan is present, does nothing.
+    The cap turns ATR-heavy signals into disciplined ones and the R:R
+    enforcement makes every setup a 4:1 (or whatever ``min_rr_ratio`` is)
+    reward:risk trade — the 80/20-style ratio the operator asked for.
+    """
+    if not read.direction or read.entry is None or read.stop_loss is None:
+        return
+    pip = pip_size_for(symbol)
+    risk_cfg = getattr(cfg, "risk", None) or {}
+    caps = (risk_cfg.get("max_sl_pips") or {})
+    cap_pips = float(caps.get(symbol, caps.get("default", 30)))
+    max_dist = cap_pips * pip
+    dist = abs(read.entry - read.stop_loss)
+    if dist > max_dist and max_dist > 0:
+        if read.direction == "long":
+            read.stop_loss = read.entry - max_dist
+        else:
+            read.stop_loss = read.entry + max_dist
+        read.warnings.append(
+            f"SL capped at {cap_pips:.0f} pips (was {dist/pip:.1f})"
+        )
+        dist = max_dist
+
+    # Force TP = min_rr_ratio × SL-distance
+    rr_target = float(risk_cfg.get("min_rr_ratio", 4.0))
+    if dist <= 0:
+        return
+    if read.direction == "long":
+        read.take_profit = read.entry + rr_target * dist
+    else:
+        read.take_profit = read.entry - rr_target * dist
+    read.rr = rr_target
 
 
 # ---------------------------------------------------------------------------

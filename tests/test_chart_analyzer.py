@@ -98,7 +98,27 @@ def test_analyze_range_near_support_goes_long():
     )
     assert read.regime == REGIME_RANGE
     assert read.direction == "long"
-    assert read.take_profit == 105.0
+    # Range plan now shaped to R:R 4:1 by apply_risk_shape
+    assert read.rr == 4.0
+    assert read.take_profit > read.entry
+    assert read.stop_loss < read.entry
+
+
+def test_apply_risk_shape_caps_sl_at_max_pips():
+    from types import SimpleNamespace
+    from src.analysis.chart_analyzer import apply_risk_shape, ChartRead
+    read = ChartRead(symbol="EURUSD", regime="trend", direction="long",
+                     confidence=0.9, entry=1.10000, stop_loss=1.05000,
+                     take_profit=1.15000, rr=1.0)
+    cfg = SimpleNamespace(risk={"max_sl_pips": {"default": 30, "EURUSD": 30},
+                                 "min_rr_ratio": 4.0})
+    apply_risk_shape(read, "EURUSD", cfg)
+    # 30 pips at 0.0001 pip-size → 0.0030
+    assert abs(abs(read.entry - read.stop_loss) - 0.003) < 1e-6
+    # TP = entry + 4 * 0.003
+    assert abs(read.take_profit - (1.10000 + 4 * 0.003)) < 1e-6
+    assert read.rr == 4.0
+    assert any("SL capped" in w for w in read.warnings)
 
 
 def test_analyze_against_grain_off_by_default():

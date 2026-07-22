@@ -121,6 +121,29 @@ def test_session_sunday_before_22_blocked():
     assert not r.ok
 
 
+def test_sl_size_cap_blocks_too_wide_stop():
+    from types import SimpleNamespace
+    cfg = SimpleNamespace(risk={"max_sl_pips": {"default": 30, "EURUSD": 30}})
+    # 50 pips distance on EURUSD → too wide
+    r = G.check_sl_size("EURUSD", entry=1.10000, sl=1.09500, cfg=cfg)
+    assert not r.ok and "50.0p" in r.reason
+
+
+def test_sl_size_cap_passes_within_limit():
+    from types import SimpleNamespace
+    cfg = SimpleNamespace(risk={"max_sl_pips": {"default": 30, "EURUSD": 30}})
+    r = G.check_sl_size("EURUSD", entry=1.10000, sl=1.09800, cfg=cfg)  # 20 pips
+    assert r.ok
+
+
+def test_sl_size_cap_uses_gold_pip_size():
+    from types import SimpleNamespace
+    cfg = SimpleNamespace(risk={"max_sl_pips": {"default": 30, "XAUUSD": 30}})
+    # Gold pip = 0.10 → 30 pips = 3.0 USD; distance 5.0 USD → blocked
+    r = G.check_sl_size("XAUUSD", entry=2350.0, sl=2345.0, cfg=cfg)
+    assert not r.ok
+
+
 def test_session_disabled_returns_ok():
     cfg = _session_cfg()
     cfg.raw["sessions"]["enabled"] = False

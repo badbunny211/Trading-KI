@@ -308,6 +308,8 @@ class Engine:
             spread_pips=info.spread_pips,
             news=self.news,
             spread_pct=getattr(info, "spread_pct", None),
+            entry=signal.entry,
+            sl=signal.stop_loss,
         )
         if not gate.ok:
             logger.info(f"{symbol}: signal suppressed — {gate.reason}")

@@ -112,6 +112,27 @@ def check_spread(symbol: str, spread_pips: float, cfg, spread_pct: float | None 
     return GuardResult(True)
 
 
+def check_sl_size(symbol: str, entry: float, sl: float, cfg) -> GuardResult:
+    """Hard cap on how far SL may sit from entry, in pips.
+
+    Mirrors ``risk.max_sl_pips`` in config. Fails closed — better to skip
+    a trade than to eat a 100-pip loss from a wild ATR spike.
+    """
+    caps = cfg.risk.get("max_sl_pips") or {}
+    cap_pips = caps.get(symbol, caps.get("default"))
+    if cap_pips is None:
+        return GuardResult(True)
+    sym = symbol.upper()
+    if "JPY" in sym: pip = 0.01
+    elif sym == "XAUUSD": pip = 0.10
+    elif sym == "XAGUSD": pip = 0.01
+    else: pip = 0.0001
+    dist_pips = abs(entry - sl) / pip
+    if dist_pips > float(cap_pips):
+        return GuardResult(False, f"SL {dist_pips:.1f}p > cap {cap_pips}p for {symbol}")
+    return GuardResult(True)
+
+
 def check_news_blackout(symbol: str, news) -> GuardResult:
     in_bl, ev = news.in_blackout(symbol)
     if in_bl and ev:
@@ -176,18 +197,24 @@ def gate_new_trade(
     spread_pips: float,
     news,
     spread_pct: float | None = None,
+    entry: float | None = None,
+    sl: float | None = None,
 ) -> GuardResult:
     if state.kill_switch_engaged:
         return GuardResult(False, f"kill-switch engaged: {state.kill_reason}")
 
-    for check, label in [
+    checks = [
         (check_daily_loss(state, cfg), "daily_loss"),
         (check_weekly_loss(state, cfg), "weekly_loss"),
         (check_max_positions(state, cfg), "max_positions"),
         (check_session(cfg), "session"),
         (check_spread(symbol, spread_pips, cfg, spread_pct=spread_pct), "spread"),
         (check_news_blackout(symbol, news) if cfg.news.get("enabled") else GuardResult(True), "news"),
-    ]:
+    ]
+    if entry is not None and sl is not None:
+        checks.append((check_sl_size(symbol, entry, sl, cfg), "sl_size"))
+
+    for check, label in checks:
         if not check.ok:
             if label in ("daily_loss", "weekly_loss"):
                 state.kill_switch_engaged = True

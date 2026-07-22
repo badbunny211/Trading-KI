@@ -79,8 +79,10 @@ def test_bearish_news_veto():
     assert any("news veto" in w for w in read.warnings)
 
 
-def test_low_rr_gate():
-    # Force a low R:R by lowering tp multiplier well below 1.5
-    cfg = _cfg(min_rr=5.0)
+def test_rr_forced_to_min_rr_ratio():
+    # apply_risk_shape now ENFORCES R:R = min_rr_ratio instead of gating on it.
+    # Verify a 4:1 config produces exactly rr=4.0.
+    cfg = _cfg(min_rr=4.0)
     sig, _ = build_tv_signal("BTCUSDT", _bullish_snap(), _mtf_bull(), cfg)
-    assert sig is None
+    assert sig is not None
+    assert abs(sig.rr - 4.0) < 1e-9
