@@ -25,6 +25,8 @@ class SymbolCard:
     warnings: list[str] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
     updated_at: str = ""
+    intraday: list[list[float]] = field(default_factory=list)
+    day_change_pct: float | None = None
 
 
 @dataclass

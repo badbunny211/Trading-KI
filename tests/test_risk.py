@@ -62,3 +62,67 @@ def test_gate_passes_when_all_ok():
     s = G.new_state(10_000)
     result = G.gate_new_trade(s, _cfg(), "EURUSD", 1.0, _NewsStub())
     assert result.ok
+
+
+# ---- Session guard ---------------------------------------------------------
+def _session_cfg(**overrides):
+    """Minimal cfg with `raw.sessions` for the session guard."""
+    from types import SimpleNamespace
+    base = SimpleNamespace(
+        risk={"max_daily_loss_pct": 2.0, "max_weekly_loss_pct": 5.0,
+              "max_concurrent_positions": 3,
+              "max_spread_pips": {}, "news_blackout_min_before": 15,
+              "news_blackout_min_after": 15},
+        news={"enabled": False},
+        raw={"sessions": {
+            "enabled": True,
+            "windows": [{"name": "london", "start": "07:00", "end": "16:00"}],
+            "weekend_blackout": True,
+            **overrides,
+        }},
+    )
+    return base
+
+
+def test_session_inside_london_window():
+    cfg = _session_cfg()
+    # Wednesday 2026-01-14 10:00 UTC — inside window
+    now = datetime(2026, 1, 14, 10, 0, tzinfo=timezone.utc)
+    assert G.check_session(cfg, now=now).ok
+
+
+def test_session_outside_window_blocks():
+    cfg = _session_cfg()
+    # Wednesday 2026-01-14 04:00 UTC — before london
+    now = datetime(2026, 1, 14, 4, 0, tzinfo=timezone.utc)
+    r = G.check_session(cfg, now=now)
+    assert not r.ok and "session closed" in r.reason
+
+
+def test_session_saturday_blocked():
+    cfg = _session_cfg()
+    # Saturday 2026-01-17 10:00 UTC — weekend blackout
+    now = datetime(2026, 1, 17, 10, 0, tzinfo=timezone.utc)
+    r = G.check_session(cfg, now=now)
+    assert not r.ok and "weekend" in r.reason.lower()
+
+
+def test_session_friday_after_22_blocked():
+    cfg = _session_cfg()
+    now = datetime(2026, 1, 16, 22, 30, tzinfo=timezone.utc)
+    r = G.check_session(cfg, now=now)
+    assert not r.ok
+
+
+def test_session_sunday_before_22_blocked():
+    cfg = _session_cfg()
+    now = datetime(2026, 1, 18, 20, 0, tzinfo=timezone.utc)
+    r = G.check_session(cfg, now=now)
+    assert not r.ok
+
+
+def test_session_disabled_returns_ok():
+    cfg = _session_cfg()
+    cfg.raw["sessions"]["enabled"] = False
+    now = datetime(2026, 1, 17, 10, 0, tzinfo=timezone.utc)   # would fail weekend
+    assert G.check_session(cfg, now=now).ok

@@ -41,6 +41,19 @@ def test_upsert_symbol_and_json_view():
     assert view["symbols"]["BTCUSDT"]["updated_at"]  # stamped by upsert
 
 
+def test_symbol_card_carries_intraday_series():
+    st = DashboardState()
+    st.upsert_symbol(SymbolCard(
+        symbol="EURUSD", price=1.101, regime="trend", direction="long",
+        confidence=0.7, intraday=[[1_700_000_000_000, 1.100], [1_700_000_060_000, 1.101]],
+        day_change_pct=0.091,
+    ))
+    view = st.json()
+    card = view["symbols"]["EURUSD"]
+    assert card["intraday"] == [[1_700_000_000_000, 1.100], [1_700_000_060_000, 1.101]]
+    assert round(card["day_change_pct"], 3) == 0.091
+
+
 def test_events_and_signals_have_bounded_history():
     st = DashboardState()
     for i in range(300):

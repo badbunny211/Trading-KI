@@ -8,7 +8,7 @@ intentional.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 
 from loguru import logger
 
@@ -119,6 +119,55 @@ def check_news_blackout(symbol: str, news) -> GuardResult:
     return GuardResult(True)
 
 
+def _parse_hhmm(s: str) -> time:
+    hh, mm = s.split(":")
+    return time(int(hh), int(mm), tzinfo=timezone.utc)
+
+
+def check_session(cfg, now: datetime | None = None) -> GuardResult:
+    """Session guard for FX / Gold.
+
+    Blocks new trades outside the configured UTC windows and during the
+    weekend blackout (Fri 22:00 UTC → Sun 22:00 UTC).
+    """
+    sess = cfg.raw.get("sessions") if hasattr(cfg, "raw") else None
+    if not sess or not sess.get("enabled"):
+        return GuardResult(True)
+
+    now = now or datetime.now(timezone.utc)
+
+    if sess.get("weekend_blackout", True):
+        wd = now.weekday()          # Mon=0 … Sun=6
+        t = now.timetz().replace(tzinfo=timezone.utc)
+        if wd == 5:                 # Saturday — always closed
+            return GuardResult(False, "session closed — weekend blackout (Saturday)")
+        if wd == 4 and t >= time(22, 0, tzinfo=timezone.utc):   # Fri ≥ 22:00
+            return GuardResult(False, "session closed — Friday post-22:00 UTC")
+        if wd == 6 and t < time(22, 0, tzinfo=timezone.utc):    # Sun < 22:00
+            return GuardResult(False, "session closed — Sunday pre-22:00 UTC")
+
+    windows = sess.get("windows") or []
+    if not windows:
+        return GuardResult(True)
+
+    t_now = now.timetz().replace(tzinfo=timezone.utc)
+    for w in windows:
+        try:
+            start = _parse_hhmm(w["start"])
+            end = _parse_hhmm(w["end"])
+        except Exception:
+            continue
+        # Handle window that crosses midnight (start > end)
+        if start <= end:
+            if start <= t_now <= end:
+                return GuardResult(True)
+        else:
+            if t_now >= start or t_now <= end:
+                return GuardResult(True)
+    names = ",".join(w.get("name", "?") for w in windows)
+    return GuardResult(False, f"session closed — outside windows [{names}]")
+
+
 # ---- combined gate ------------------------------------------------------
 def gate_new_trade(
     state: RiskState,
@@ -135,6 +184,7 @@ def gate_new_trade(
         (check_daily_loss(state, cfg), "daily_loss"),
         (check_weekly_loss(state, cfg), "weekly_loss"),
         (check_max_positions(state, cfg), "max_positions"),
+        (check_session(cfg), "session"),
         (check_spread(symbol, spread_pips, cfg, spread_pct=spread_pct), "spread"),
         (check_news_blackout(symbol, news) if cfg.news.get("enabled") else GuardResult(True), "news"),
     ]:

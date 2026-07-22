@@ -1,157 +1,163 @@
 # =============================================================
-#  Trading-KI  –  Master Configuration (24/7 via TradingView MCP)
+#  Trading-KI  –  Master Configuration
+#  Fokus: Forex-Majors + Gold auf M15 (mit 4H-Trendfilter).
+#  MT5-Ausführung optional (Windows-Broker, siehe README).
 # =============================================================
-#  Every value here is tunable without touching Python code.
-#  KEEP live_execution_confirmed = false until you have run at
-#  least 2–4 weeks of profitable paper trading.
+#  Jeder Wert hier ist ohne Code-Änderung tunbar.
+#  KEEP live_execution_confirmed = false, bis Du 2–4 Wochen
+#  profitables Papertrading gesehen hast.
 # =============================================================
 
 mode:
-  # "paper" = simulated (safe, default)
-  # "demo"  = MT5 demo account (real broker, no real money) — FX/metals only
-  # "live"  = REAL MONEY. Requires the safety switch below AND the
-  #           Auto-Trading toggle in the browser dashboard.
+  # "paper" = simuliert (sicher, default)
+  # "demo"  = MT5 Demo-Konto (echter Broker, kein echtes Geld)
+  # "live"  = ECHTES GELD. Benötigt zusätzlich den Safety-Switch
+  #           unten UND den Auto-Trading-Toggle im Dashboard.
   trading_mode: paper
 
-  # Extra guard: even when trading_mode = "live", nothing gets sent to the
-  # broker unless this flag is also true. Two-key launch.
+  # Zweiter Riegel: auch wenn trading_mode = "live", geht nichts
+  # an den Broker raus, wenn dieser Flag nicht ebenfalls true ist.
   live_execution_confirmed: false
 
 # ---- Data source ---------------------------------------------
 data:
-  # Where price/indicator data comes from:
-  #   tradingview_mcp = TradingView MCP server (24/7, crypto + FX + metals)
-  #   mt5             = MetaTrader 5 terminal (Windows-only, FX/metals)
-  #   mock            = deterministic synthetic feed for tests / offline
+  # Woher Preis- und Indikatordaten kommen:
+  #   tradingview_mcp = TradingView MCP Server (empfohlen, funktioniert auf allen OS)
+  #   mt5             = MetaTrader 5 Terminal (Windows-only)
+  #   mock            = deterministischer Synthetik-Feed für Tests/Offline
   source: tradingview_mcp
 
-  # Per-symbol venue override for TradingView MCP.
-  # For 24/7 markets prefer BINANCE (deepest liquidity, tightest spreads).
-  # Missing symbols default to the exchange resolved by TradingView itself.
+  # Per-Symbol Exchange-Override für TradingView MCP.
+  # Für FX-Majors + Gold ist OANDA die stabilste Wahl.
   tradingview_exchanges:
-    BTCUSDT: BINANCE
-    ETHUSDT: BINANCE
-    SOLUSDT: BINANCE
-    BNBUSDT: BINANCE
-    XRPUSDT: BINANCE
-    ADAUSDT: BINANCE
-    XAUUSD:  OANDA
-    XAGUSD:  OANDA
-    EURUSD:  OANDA
-    GBPUSD:  OANDA
-    USDJPY:  OANDA
+    EURUSD: OANDA
+    GBPUSD: OANDA
+    USDJPY: OANDA
+    AUDUSD: OANDA
+    USDCAD: OANDA
+    USDCHF: OANDA
+    XAUUSD: OANDA
 
 # ---- Instruments to monitor -----------------------------------
-# 24/7 focus: crypto majors first (they trade non-stop), FX / metals
-# still supported for weekday sessions.
+# Nur Forex-Majors + Gold. Bewusst keine Crypto, keine Silber, keine Exoten
+# — enger Fokus, klarer Edge.
 symbols:
-  - BTCUSDT
-  - ETHUSDT
-  - SOLUSDT
-  - BNBUSDT
-  - XRPUSDT
-  - XAUUSD        # Gold
   - EURUSD
+  - GBPUSD
+  - USDJPY
+  - AUDUSD
+  - USDCAD
+  - USDCHF
+  - XAUUSD        # Gold
 
-# Which timeframes to analyze. Signals fire only when the higher
-# timeframe (trend) and lower timeframe (entry) agree.
+# Timeframes. Signale feuern nur, wenn 4H-Trend und 15m-Entry
+# in dieselbe Richtung zeigen. Analyse-Timeframe für die Chart-
+# Regime-Erkennung ist strikt M15.
 timeframes:
-  trend: 4h       # 4H defines direction
-  entry: 15m      # 15m defines the trigger
+  trend: 4h       # H4 setzt Bias
+  entry: 15m      # M15 triggert (Analyse-Chart)
 
 # ---- Scheduler ------------------------------------------------
 schedule:
-  poll_interval_seconds: 300        # 5 minutes (matches 15m candle cadence)
+  poll_interval_seconds: 300        # 5 min (passt zur M15-Kadenz)
   news_refresh_minutes: 30
-  macro_refresh_minutes: 15         # BTC dominance / market snapshot
+  macro_refresh_minutes: 15
   economic_calendar_lookahead_min: 60
+
+# ---- Session-Filter (FX / Gold) ------------------------------
+# Neue Trades nur in London- oder NY-Session (UTC-Fenster).
+# Zwischen London-Schluss und Asien-Öffnung ist die Liquidität
+# dünn — Setups dort verlieren im Schnitt.
+sessions:
+  enabled: true
+  windows:
+    - name: london
+      start: "07:00"
+      end:   "16:00"
+    - name: ny_overlap
+      start: "12:00"
+      end:   "21:00"
+  weekend_blackout: true            # Fr 22:00 UTC – So 22:00 UTC keine Trades
 
 # ---- Risk management (HARD LIMITS – enforced in code) --------
 risk:
-  risk_per_trade_pct: 0.5          # % of account equity risked per trade
+  risk_per_trade_pct: 0.5           # % of account equity risked per trade
   max_concurrent_positions: 3
-  max_daily_loss_pct: 2.0          # kill-switch: stop trading for the day
+  max_daily_loss_pct: 2.0           # kill-switch: stop trading for the day
   max_weekly_loss_pct: 5.0
-  min_rr_ratio: 1.5                # never take a trade with worse R:R
-  # Legacy FX/metals spread cap in "pips" (still used when data.source = mt5)
+  min_rr_ratio: 1.5                 # never take a trade with worse R:R
+  # Spread-Cap in klassischen FX-Pips (used when broker gives us pips)
   max_spread_pips:
     EURUSD: 2.0
     GBPUSD: 3.0
     USDJPY: 2.5
+    AUDUSD: 3.0
+    USDCAD: 3.0
+    USDCHF: 3.0
     XAUUSD: 50.0
-    XAGUSD: 5.0
-  # Crypto/generic spread cap as % of price (used when data.source = tradingview_mcp)
+  # Spread-Cap in % vom Preis (used when data.source = tradingview_mcp)
   max_spread_pct:
-    default: 0.10                  # 0.10 % catch-all
-    BTCUSDT: 0.05
-    ETHUSDT: 0.05
-    SOLUSDT: 0.08
-    BNBUSDT: 0.08
-    XRPUSDT: 0.10
-    XAUUSD: 0.10
-    XAGUSD: 0.15
+    default: 0.05
     EURUSD: 0.02
+    GBPUSD: 0.03
+    USDJPY: 0.02
+    AUDUSD: 0.03
+    USDCAD: 0.03
+    USDCHF: 0.03
+    XAUUSD: 0.10
   news_blackout_min_before: 15
   news_blackout_min_after: 15
 
 # ---- Signal / strategy tuning --------------------------------
 strategy:
-  # Trend filter (used by legacy pandas path)
+  # Legacy Trendfilter (falls data.source = mt5 den Pandas-Pfad läuft)
   ema_fast: 20
   ema_slow: 50
   ema_trend: 200
 
-  # RSI thresholds (used by both paths)
   rsi_period: 14
   rsi_oversold: 30
   rsi_overbought: 70
 
-  # ATR (SL/TP placement — used by both paths)
   atr_period: 14
-  atr_sl_multiplier: 1.5           # SL = 1.5 * ATR from entry
-  atr_tp_multiplier: 3.0           # TP = 3.0 * ATR from entry  -> R:R = 2
+  atr_sl_multiplier: 1.5            # SL = 1.5 * ATR from entry
+  atr_tp_multiplier: 3.0            # TP = 3.0 * ATR from entry  -> R:R = 2
 
-  # Detectors that must agree to fire a signal.
-  # When data.source = tradingview_mcp the "tv_*" detectors are active.
-  # When data.source = mt5 the classical detectors run.
+  # Detektoren die zustimmen müssen (min_confluence).
+  # Für data.source = tradingview_mcp sind die tv_*-Detektoren aktiv.
   detectors:
-    - tv_trend                     # TV market_structure + EMA stack
-    - tv_momentum                  # RSI + MACD
-    - tv_recommendation            # TradingView overall Buy/Sell rating
-    - mtf_alignment                # Multi-TF (W/D/4H/1H/15m) agreement
-    - chart_regime                 # Range / Trend / Against-grain classifier
-    - user_patterns                # JSON rules from patterns/*.json
-    # Legacy pandas detectors – still fire when data.source = mt5
+    - tv_trend
+    - tv_momentum
+    - tv_recommendation
+    - mtf_alignment
+    - chart_regime
+    - user_patterns
     - trend_ema
     - rsi_reversal
     - break_and_retest
-  min_confluence: 3                # at least 3 detectors must agree
+  min_confluence: 3
 
-  # Regime engine tuning (from the "Stuck in Range / Catching The Trend /
-  # Against the Grain" schematic).
   regime:
-    adx_trend_threshold: 22        # ADX above this = trending
-    adx_range_threshold: 18        # ADX below this = ranging
-    bbw_squeeze: 0.03              # Bollinger-band width below this = squeeze
-    against_grain_ok: false        # Allow counter-trend "against-grain" trades
+    adx_trend_threshold: 22
+    adx_range_threshold: 18
+    bbw_squeeze: 0.03
+    against_grain_ok: false         # Counter-Trend standardmäßig aus
 
-  # Multi-agent chart analyzer weighting (0..1)
   chart_analysis:
     enabled: true
     weight_trend: 0.35
     weight_momentum: 0.25
     weight_structure: 0.20
     weight_mtf: 0.20
-    min_score: 0.60                # confidence gate for a signal
+    min_score: 0.60
 
 # ---- News ---------------------------------------------------
 news:
   enabled: true
   sources:
-    - forexfactory_calendar        # scraped, no API key
-    - newsapi                      # optional; requires NEWSAPI_KEY in .env
-    - tradingview_mcp              # crypto/stock news via the MCP server
-  currencies: [USD, EUR, GBP, JPY, XAU, BTC, ETH]
+    - forexfactory_calendar         # scraped, no API key — wichtig für NFP/CPI/ECB
+    - newsapi                       # optional; requires NEWSAPI_KEY in .env
+  currencies: [USD, EUR, GBP, JPY, AUD, CAD, CHF, XAU]
 
 # ---- Notifications ------------------------------------------
 notifications:
@@ -161,7 +167,7 @@ notifications:
   send_trades_closed: true
   send_daily_summary: true
   send_errors: true
-  attach_chart_read: true          # include the chart-analysis prose in pushes
+  attach_chart_read: true
   priority_map:
     signal: 0
     trade_opened: 1
@@ -175,6 +181,8 @@ dashboard:
   host: 127.0.0.1
   port: 8080
   refresh_seconds: 5
+  show_intraday: true              # 1-min-Sparkline in jeder Symbol-Karte
+  intraday_cache_seconds: 60       # TTL für den Yahoo-Fetch
 
 # ---- Logging ------------------------------------------------
 logging:

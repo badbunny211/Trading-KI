@@ -20,6 +20,10 @@ Two important design points:
 
 from __future__ import annotations
 
+import json
+import time as _time
+import urllib.error
+import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -126,6 +130,11 @@ class TradingViewFeed:
             cfg.raw.get("data", {}).get("tradingview_exchanges") or {}
         )
         self._connected = False
+        # Intraday cache: symbol -> (fetched_at_epoch, series)
+        self._intraday_cache: dict[str, tuple[float, list[list[float]]]] = {}
+        self._intraday_ttl = int(
+            (cfg.raw.get("dashboard") or {}).get("intraday_cache_seconds", 60)
+        )
 
     # ---- lifecycle ---------------------------------------------------------
     def connect(self) -> None:
@@ -142,7 +151,25 @@ class TradingViewFeed:
 
     # ---- lookups -----------------------------------------------------------
     def exchange_for(self, symbol: str) -> str:
-        return self._exchange_map.get(symbol, "BINANCE")
+        return self._exchange_map.get(symbol, "OANDA")
+
+    # ---- intraday history --------------------------------------------------
+    def intraday_series(self, symbol: str) -> list[list[float]]:
+        """Return today's 1-minute price series as list of ``[ts_ms, price]``.
+
+        Data comes straight from Yahoo Finance's public chart endpoint
+        (same URL used by ``tradingview_mcp``'s extended-hours service).
+        Cached in-process for ``dashboard.intraday_cache_seconds`` so a
+        5-minute poll across seven symbols doesn't hammer the endpoint.
+        """
+        now = _time.time()
+        cached = self._intraday_cache.get(symbol)
+        if cached and (now - cached[0]) < self._intraday_ttl:
+            return cached[1]
+
+        series = _fetch_yahoo_intraday(_yahoo_symbol(symbol))
+        self._intraday_cache[symbol] = (now, series)
+        return series
 
     # ---- public API used by the engine ------------------------------------
     def snapshot(self, symbol: str, timeframe: str) -> TVSnapshot:
@@ -323,6 +350,47 @@ def _yahoo_symbol(symbol: str) -> str:
     if len(symbol) == 6 and symbol.isalpha():
         return f"{symbol}=X"
     return symbol
+
+
+_YAHOO_URL = (
+    "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
+    "?interval=1m&range=1d&includePrePost=true"
+)
+_YAHOO_UA = "Mozilla/5.0 (compatible; TradingKI/1.0)"
+
+
+def _fetch_yahoo_intraday(yahoo_symbol: str) -> list[list[float]]:
+    """Fetch today's 1-minute close series from Yahoo. Returns [[ts_ms, price], ...]."""
+    url = _YAHOO_URL.format(symbol=yahoo_symbol)
+    for attempt in range(2):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": _YAHOO_UA})
+            with urllib.request.urlopen(req, timeout=6) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+            return _parse_yahoo_chart(payload)
+        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError) as e:
+            if attempt == 0:
+                _time.sleep(0.6)
+                continue
+            logger.debug(f"yahoo intraday {yahoo_symbol} failed: {e!r}")
+            return []
+    return []
+
+
+def _parse_yahoo_chart(payload: dict) -> list[list[float]]:
+    try:
+        result = payload["chart"]["result"][0]
+        ts_list = result.get("timestamp") or []
+        quote_block = result["indicators"]["quote"][0]
+        closes = quote_block.get("close") or []
+    except (KeyError, IndexError, TypeError):
+        return []
+    series: list[list[float]] = []
+    for ts, close in zip(ts_list, closes):
+        if close is None or ts is None:
+            continue
+        series.append([int(ts) * 1000, float(close)])
+    return series
 
 
 # ---------------------------------------------------------------------------

@@ -59,7 +59,8 @@ def test_feed_exchange_lookup():
     feed = TradingViewFeed(cfg)
     assert feed.exchange_for("BTCUSDT") == "BINANCE"
     assert feed.exchange_for("EURUSD") == "OANDA"
-    assert feed.exchange_for("UNKNOWN") == "BINANCE"
+    # Default for FX+Gold focused build is OANDA
+    assert feed.exchange_for("UNKNOWN") == "OANDA"
 
 
 def test_feed_symbol_info_synthesises_from_snapshot():
@@ -84,3 +85,45 @@ def test_build_feed_falls_back_to_mock_on_mock_source():
     feed = build_feed(cfg)
     # MockFeed lives in mt5_feed
     assert feed.__class__.__name__ == "MockFeed"
+
+
+# ---- Yahoo intraday parser + cache ----------------------------------------
+from src.data.tradingview_feed import _parse_yahoo_chart
+
+
+def test_parse_yahoo_chart_extracts_series():
+    payload = {
+        "chart": {
+            "result": [{
+                "timestamp": [1_700_000_000, 1_700_000_060, 1_700_000_120],
+                "indicators": {"quote": [{"close": [100.0, None, 100.5]}]},
+            }],
+        }
+    }
+    series = _parse_yahoo_chart(payload)
+    # `None`-Closes werden gefiltert
+    assert len(series) == 2
+    assert series[0] == [1_700_000_000_000, 100.0]
+    assert series[1] == [1_700_000_120_000, 100.5]
+
+
+def test_parse_yahoo_chart_malformed_returns_empty():
+    assert _parse_yahoo_chart({}) == []
+    assert _parse_yahoo_chart({"chart": {"result": []}}) == []
+    assert _parse_yahoo_chart({"chart": {"error": "nope"}}) == []
+
+
+def test_intraday_series_caches_result(monkeypatch):
+    cfg = _cfg()
+    feed = TradingViewFeed(cfg)
+    calls = {"n": 0}
+
+    def fake_fetch(symbol):
+        calls["n"] += 1
+        return [[1_700_000_000_000, 1.10], [1_700_000_060_000, 1.101]]
+
+    monkeypatch.setattr("src.data.tradingview_feed._fetch_yahoo_intraday", fake_fetch)
+    a = feed.intraday_series("EURUSD")
+    b = feed.intraday_series("EURUSD")
+    assert a == b
+    assert calls["n"] == 1        # zweiter Call kommt aus dem Cache

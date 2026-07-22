@@ -59,6 +59,7 @@ class Engine:
         if self.live:
             from .execution.mt5_broker import MT5Broker
             self.broker: object = MT5Broker(cfg)
+            self.broker.connect()  # type: ignore[attr-defined]
             logger.warning("LIVE trading confirmed in config — awaits dashboard AUTO switch too.")
         else:
             journal = cfg.root / cfg.logging_cfg.get("trade_journal", "logs/trades.jsonl")
@@ -237,7 +238,13 @@ class Engine:
                 user_patterns=self.user_patterns, news_sentiment=sentiment,
                 macro=self._macro,
             )
-            self._publish_card(symbol, snap.price, read)
+            series: list[list[float]] = []
+            if (self.cfg.raw.get("dashboard") or {}).get("show_intraday", True):
+                try:
+                    series = self.feed.intraday_series(symbol)
+                except Exception as e:
+                    logger.debug(f"{symbol}: intraday fetch failed: {e!r}")
+            self._publish_card(symbol, snap.price, read, series=series)
         else:
             signal = build_signal(
                 symbol=symbol,
@@ -312,7 +319,17 @@ class Engine:
                     self.notifier.trade_opened(signal, lots)
 
     # ---- dashboard publishing --------------------------------------------
-    def _publish_card(self, symbol: str, price: float, read: ChartRead) -> None:
+    def _publish_card(
+        self,
+        symbol: str,
+        price: float,
+        read: ChartRead,
+        series: list[list[float]] | None = None,
+    ) -> None:
+        series = series or []
+        day_change_pct: float | None = None
+        if len(series) >= 2 and series[0][1]:
+            day_change_pct = (series[-1][1] - series[0][1]) / series[0][1] * 100.0
         card = SymbolCard(
             symbol=symbol,
             price=price,
@@ -327,6 +344,8 @@ class Engine:
             macro_note=read.macro_note,
             warnings=list(read.warnings),
             reasons=list(read.reasons),
+            intraday=series,
+            day_change_pct=day_change_pct,
         )
         self.state.upsert_symbol(card)
 

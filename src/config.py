@@ -136,6 +136,22 @@ def _validate(cfg: Config) -> None:
             f"risk_per_trade_pct={cfg.risk['risk_per_trade_pct']} is too high. "
             "Refusing to run above 2% per trade."
         )
+    # Live-execution safety: cannot start when credentials are missing.
+    if mode == "live" and cfg.live_execution_confirmed:
+        s = cfg.secrets
+        missing = [
+            name for name, val in (
+                ("MT5_LOGIN", s.mt5_login),
+                ("MT5_PASSWORD", s.mt5_password),
+                ("MT5_SERVER", s.mt5_server),
+            ) if not val
+        ]
+        if missing:
+            raise ValueError(
+                "trading_mode=live + live_execution_confirmed=true requires "
+                f"real MT5 credentials in .env — missing: {', '.join(missing)}. "
+                "Either fill them in or roll back to trading_mode=paper."
+            )
 
 
 def _setup_logger(cfg: Config) -> None:
