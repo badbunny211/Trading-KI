@@ -5,7 +5,7 @@ from src.analysis.tv_signal import build_tv_signal
 from src.data.tradingview_feed import TVSnapshot, TVMultiTimeframe
 
 
-def _cfg(min_conf=3, min_rr=1.5, min_score=0.4):
+def _cfg(min_conf=3, min_rr=1.5, min_score=0.4, target_rr=4.0):
     return SimpleNamespace(
         raw={},
         strategy={
@@ -26,25 +26,30 @@ def _cfg(min_conf=3, min_rr=1.5, min_score=0.4):
                 "min_score": min_score,
             },
         },
-        risk={"min_rr_ratio": min_rr},
+        risk={
+            "min_rr_ratio": min_rr,
+            "target_rr_ratio": target_rr,
+            "max_sl_pips": {"default": 30, "EURUSD": 30},
+            "max_tp_pips": {"default": 30, "EURUSD": 30},
+        },
     )
 
 
-def _bullish_snap(price=65000.0):
+def _bullish_snap(price=1.10):
     ind = {
         "rsi": {"value": 60},
-        "atr": {"value": price * 0.01},
+        "atr": {"value": price * 0.0008},        # ~9 pips ATR on EURUSD
         "ema": {"ema20": price * 1.001, "ema50": price * 0.997, "ema200": price * 0.99},
         "macd": {"crossover": "Bullish"},
         "adx": {"value": 30, "trend_strength": "Strong Trend"},
-        "bollinger_bands": {"upper": price * 1.02, "middle": price, "lower": price * 0.98,
-                            "width": 0.04},
-        "support_resistance": {"nearest_support": price * 0.98,
-                               "nearest_resistance": price * 1.02},
+        "bollinger_bands": {"upper": price * 1.002, "middle": price, "lower": price * 0.998,
+                            "width": 0.02},
+        "support_resistance": {"nearest_support": price * 0.998,
+                               "nearest_resistance": price * 1.002},
     }
     return TVSnapshot(
-        symbol="BTCUSDT", exchange="BINANCE", timeframe="15m",
-        price=price, open=price, high=price * 1.002, low=price * 0.998,
+        symbol="EURUSD", exchange="OANDA", timeframe="15m",
+        price=price, open=price, high=price * 1.0002, low=price * 0.9998,
         volume=1000.0,
         indicators=ind,
         market_structure={"trend": "Bullish", "trend_strength": "Strong"},
@@ -53,36 +58,41 @@ def _bullish_snap(price=65000.0):
 
 
 def _mtf_bull():
-    return TVMultiTimeframe(symbol="BTCUSDT", aligned=True, trend="bullish",
+    return TVMultiTimeframe(symbol="EURUSD", aligned=True, trend="bullish",
                             bias_per_tf={"1D": "bullish", "4h": "bullish"})
 
 
 def test_bullish_confluence_produces_long_signal():
-    sig, read = build_tv_signal("BTCUSDT", _bullish_snap(), _mtf_bull(), _cfg())
+    sig, read = build_tv_signal("EURUSD", _bullish_snap(), _mtf_bull(), _cfg())
     assert sig is not None
     assert sig.direction == "long"
     assert sig.entry > 0 and sig.stop_loss < sig.entry < sig.take_profit
     assert sig.rr >= 1.5
+    # Neue Regel: SL und TP beide ≤ 30 pips
+    pip = 0.0001
+    assert abs(sig.entry - sig.stop_loss) / pip <= 30.1
+    assert abs(sig.take_profit - sig.entry) / pip <= 30.1
     assert "chart_regime" in sig.detectors
 
 
 def test_min_confluence_gate_blocks_below_threshold():
-    sig, _ = build_tv_signal("BTCUSDT", _bullish_snap(), _mtf_bull(),
+    sig, _ = build_tv_signal("EURUSD", _bullish_snap(), _mtf_bull(),
                              _cfg(min_conf=99))
     assert sig is None
 
 
 def test_bearish_news_veto():
-    sig, read = build_tv_signal("BTCUSDT", _bullish_snap(), _mtf_bull(),
+    sig, read = build_tv_signal("EURUSD", _bullish_snap(), _mtf_bull(),
                                 _cfg(), news_sentiment=-0.9)
     assert sig is None
     assert any("news veto" in w for w in read.warnings)
 
 
-def test_rr_forced_to_min_rr_ratio():
-    # apply_risk_shape now ENFORCES R:R = min_rr_ratio instead of gating on it.
-    # Verify a 4:1 config produces exactly rr=4.0.
-    cfg = _cfg(min_rr=4.0)
-    sig, _ = build_tv_signal("BTCUSDT", _bullish_snap(), _mtf_bull(), cfg)
+def test_rr_shaped_up_to_target_within_caps():
+    # SL ~13.5 pips (1.5 * 9), TP target = 4x = 54 pips → wird auf 30 pips
+    # gecappt → R:R = 30/13.5 ≈ 2.2 (immer noch über min_rr 1.5) → passt.
+    cfg = _cfg(min_rr=1.5, target_rr=4.0)
+    sig, _ = build_tv_signal("EURUSD", _bullish_snap(), _mtf_bull(), cfg)
     assert sig is not None
-    assert abs(sig.rr - 4.0) < 1e-9
+    # rr sollte deutlich über min_rr sein und ≤ target_rr
+    assert 1.5 <= sig.rr <= 4.01

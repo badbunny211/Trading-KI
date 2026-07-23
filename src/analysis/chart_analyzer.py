@@ -113,42 +113,70 @@ def pip_size_for(symbol: str) -> float:
 
 
 def apply_risk_shape(read: "ChartRead", symbol: str, cfg) -> None:
-    """Cap SL distance at ``risk.max_sl_pips`` and force TP to ``min_rr_ratio``·SL.
+    """Cap SL AND TP at their max-pips limit and enforce ``min_rr_ratio``.
 
-    Mutates ``read`` in place. When no plan is present, does nothing.
-    The cap turns ATR-heavy signals into disciplined ones and the R:R
-    enforcement makes every setup a 4:1 (or whatever ``min_rr_ratio`` is)
-    reward:risk trade — the 80/20-style ratio the operator asked for.
+    Beide Distanzen werden absolut gedeckelt (Standard 30 pips). Der
+    ``target_rr_ratio`` (Default 4:1) wird nur so weit umgesetzt wie der
+    TP-Cap es zulaesst. Faellt das resultierende R:R unter
+    ``min_rr_ratio`` (Default 1.5), wird die Richtung geloescht — das
+    Signal geht so nicht raus.
+
+    Mutates ``read`` in place. Bei fehlendem Plan macht die Funktion nichts.
     """
     if not read.direction or read.entry is None or read.stop_loss is None:
         return
     pip = pip_size_for(symbol)
     risk_cfg = getattr(cfg, "risk", None) or {}
-    caps = (risk_cfg.get("max_sl_pips") or {})
-    cap_pips = float(caps.get(symbol, caps.get("default", 30)))
-    max_dist = cap_pips * pip
-    dist = abs(read.entry - read.stop_loss)
-    if dist > max_dist and max_dist > 0:
-        if read.direction == "long":
-            read.stop_loss = read.entry - max_dist
-        else:
-            read.stop_loss = read.entry + max_dist
-        read.warnings.append(
-            f"SL capped at {cap_pips:.0f} pips (was {dist/pip:.1f})"
-        )
-        dist = max_dist
 
-    # Force TP = target_rr_ratio × SL-distance (Default 4:1 = 80/20).
-    # Fallback auf min_rr_ratio damit alte Test-Configs weiterhin funktionieren.
-    rr_target = float(risk_cfg.get("target_rr_ratio",
-                                   risk_cfg.get("min_rr_ratio", 4.0)))
+    # --- SL-Cap ---------------------------------------------------------
+    sl_caps = (risk_cfg.get("max_sl_pips") or {})
+    sl_cap_pips = float(sl_caps.get(symbol, sl_caps.get("default", 30)))
+    max_sl_dist = sl_cap_pips * pip
+    dist = abs(read.entry - read.stop_loss)
+    if dist > max_sl_dist and max_sl_dist > 0:
+        if read.direction == "long":
+            read.stop_loss = read.entry - max_sl_dist
+        else:
+            read.stop_loss = read.entry + max_sl_dist
+        read.warnings.append(
+            f"SL capped at {sl_cap_pips:.0f} pips (was {dist/pip:.1f})"
+        )
+        dist = max_sl_dist
+
     if dist <= 0:
         return
+
+    # --- Ziel-TP aus target_rr ------------------------------------------
+    rr_target = float(risk_cfg.get("target_rr_ratio",
+                                   risk_cfg.get("min_rr_ratio", 4.0)))
     if read.direction == "long":
         read.take_profit = read.entry + rr_target * dist
     else:
         read.take_profit = read.entry - rr_target * dist
-    read.rr = rr_target
+
+    # --- TP-Cap ---------------------------------------------------------
+    tp_caps = (risk_cfg.get("max_tp_pips") or {})
+    tp_cap_pips = float(tp_caps.get(symbol, tp_caps.get("default", 30)))
+    max_tp_dist = tp_cap_pips * pip
+    tp_dist = abs(read.take_profit - read.entry)
+    if tp_dist > max_tp_dist and max_tp_dist > 0:
+        if read.direction == "long":
+            read.take_profit = read.entry + max_tp_dist
+        else:
+            read.take_profit = read.entry - max_tp_dist
+        read.warnings.append(
+            f"TP capped at {tp_cap_pips:.0f} pips (was {tp_dist/pip:.1f})"
+        )
+        tp_dist = max_tp_dist
+
+    # --- R:R nach Cap neu berechnen + min_rr-Guard ----------------------
+    read.rr = tp_dist / max(1e-9, dist)
+    min_rr = float(risk_cfg.get("min_rr_ratio", 1.5))
+    if read.rr < min_rr:
+        read.warnings.append(
+            f"R:R {read.rr:.2f} < min {min_rr:.2f} after cap — signal skipped"
+        )
+        read.direction = ""      # signal verwerfen: build_tv_signal wird None
 
 
 # ---------------------------------------------------------------------------

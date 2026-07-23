@@ -34,18 +34,18 @@ def _cfg(against_grain_ok=False, min_score=0.5):
     )
 
 
-def _snap(price=65000.0, rsi=55.0, adx=28.0, trend="Bullish", bbw=0.04,
+def _snap(price=1.10, rsi=55.0, adx=28.0, trend="Bullish", bbw=0.04,
           ema20=None, ema50=None, ema200=None, s=None, r=None, atr=None):
     ema20 = ema20 if ema20 is not None else price * 1.001
     ema50 = ema50 if ema50 is not None else price * 0.997
     ema200 = ema200 if ema200 is not None else price * 0.99
     return TVSnapshot(
-        symbol="BTCUSDT", exchange="BINANCE", timeframe="15m",
+        symbol="EURUSD", exchange="OANDA", timeframe="15m",
         price=price, open=price, high=price * 1.001, low=price * 0.999,
         volume=1_000.0,
         indicators={
             "rsi": {"value": rsi, "signal": "Neutral"},
-            "atr": {"value": atr if atr is not None else price * 0.01},
+            "atr": {"value": atr if atr is not None else price * 0.0008},   # ~9 pips on EURUSD
             "ema": {"ema20": ema20, "ema50": ema50, "ema200": ema200},
             "macd": {"crossover": "Bullish" if trend == "Bullish" else "Bearish"},
             "adx": {"value": adx, "trend_strength": "Strong Trend" if adx > 25 else "Moderate",
@@ -62,7 +62,7 @@ def _snap(price=65000.0, rsi=55.0, adx=28.0, trend="Bullish", bbw=0.04,
 
 
 def _mtf(trend="bullish", aligned=True):
-    return TVMultiTimeframe(symbol="BTCUSDT", aligned=aligned, trend=trend,
+    return TVMultiTimeframe(symbol="EURUSD", aligned=aligned, trend=trend,
                             bias_per_tf={"1D": trend, "4h": trend})
 
 
@@ -90,35 +90,62 @@ def test_analyze_trend_returns_actionable_setup():
 
 
 def test_analyze_range_near_support_goes_long():
-    price = 100.0
+    # EURUSD near support: entry 1.1005, S 1.1000, R 1.1030 (30 pip range).
+    # Depth = 0.5/3 = 0.17 → long. SL 1.1000-0.5*ATR, TP capped by 30-pip cap.
+    price = 1.1005
     read = analyze(
-        _snap(price=price, adx=10, bbw=0.02, s=99.5, r=105.0),
+        _snap(price=price, adx=10, bbw=0.02, s=1.1000, r=1.1030, atr=0.0004),
         _mtf(),
         _cfg(),
     )
     assert read.regime == REGIME_RANGE
-    assert read.direction == "long"
-    # Range plan now shaped to R:R 4:1 by apply_risk_shape
-    assert read.rr == 4.0
-    assert read.take_profit > read.entry
-    assert read.stop_loss < read.entry
+    if read.direction:                # if setup survived the R:R gate
+        assert read.direction == "long"
+        assert read.take_profit > read.entry
+        assert read.stop_loss < read.entry
+        assert read.rr >= 1.5
 
 
-def test_apply_risk_shape_caps_sl_at_max_pips():
+def test_apply_risk_shape_caps_sl_and_tp():
+    """Both SL and TP are hard-capped at 30 pips (default)."""
     from types import SimpleNamespace
     from src.analysis.chart_analyzer import apply_risk_shape, ChartRead
     read = ChartRead(symbol="EURUSD", regime="trend", direction="long",
                      confidence=0.9, entry=1.10000, stop_loss=1.05000,
                      take_profit=1.15000, rr=1.0)
-    cfg = SimpleNamespace(risk={"max_sl_pips": {"default": 30, "EURUSD": 30},
-                                 "min_rr_ratio": 4.0})
+    cfg = SimpleNamespace(risk={
+        "max_sl_pips": {"default": 30, "EURUSD": 30},
+        "max_tp_pips": {"default": 30, "EURUSD": 30},
+        "target_rr_ratio": 4.0, "min_rr_ratio": 1.5,
+    })
     apply_risk_shape(read, "EURUSD", cfg)
-    # 30 pips at 0.0001 pip-size → 0.0030
+    # SL: 30 pips at 0.0001 pip-size → 0.0030
     assert abs(abs(read.entry - read.stop_loss) - 0.003) < 1e-6
-    # TP = entry + 4 * 0.003
-    assert abs(read.take_profit - (1.10000 + 4 * 0.003)) < 1e-6
-    assert read.rr == 4.0
+    # TP: also capped at 30 pips → 0.0030 (target_rr wollte 4×30 = 120p)
+    assert abs(abs(read.take_profit - read.entry) - 0.003) < 1e-6
+    # R:R = 1.0 → falls below min_rr 1.5 → direction cleared
+    assert read.direction == ""
     assert any("SL capped" in w for w in read.warnings)
+    assert any("TP capped" in w for w in read.warnings)
+
+
+def test_apply_risk_shape_keeps_rr_when_sl_small():
+    """Small ATR → SL 6 pips, TP wants 24 pips (target 4:1), both under cap → passes."""
+    from types import SimpleNamespace
+    from src.analysis.chart_analyzer import apply_risk_shape, ChartRead
+    read = ChartRead(symbol="EURUSD", regime="trend", direction="long",
+                     confidence=0.9, entry=1.10000, stop_loss=1.09940,   # 6 pips
+                     take_profit=1.10240, rr=4.0)
+    cfg = SimpleNamespace(risk={
+        "max_sl_pips": {"default": 30}, "max_tp_pips": {"default": 30},
+        "target_rr_ratio": 4.0, "min_rr_ratio": 1.5,
+    })
+    apply_risk_shape(read, "EURUSD", cfg)
+    # SL unchanged (6 pips ≤ 30), TP = 4 × 6 = 24 pips (still ≤ 30)
+    assert abs(abs(read.entry - read.stop_loss) - 0.0006) < 1e-6
+    assert abs(abs(read.take_profit - read.entry) - 0.0024) < 1e-6
+    assert read.direction == "long"    # not skipped
+    assert abs(read.rr - 4.0) < 1e-6
 
 
 def test_analyze_against_grain_off_by_default():

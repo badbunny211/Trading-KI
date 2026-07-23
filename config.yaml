@@ -117,6 +117,18 @@ risk:
     USDCAD: 30
     USDCHF: 30
     XAUUSD: 30           # Gold: hier ist 1 pip = 0.10 USD → 30 pips = 3.00 USD
+  # Gleicher Cap fuer TP. Bei kleinem ATR erlaubt das grosse R:R (z.B. SL 6p,
+  # TP 24p → R:R 4:1); bei grossem ATR wird TP auf 30p gedeckelt und der
+  # min_rr_ratio-Guard verwirft Signale, die dadurch unter 1.5:1 rutschen.
+  max_tp_pips:
+    default: 30
+    EURUSD: 30
+    GBPUSD: 30
+    USDJPY: 30
+    AUDUSD: 30
+    USDCAD: 30
+    USDCHF: 30
+    XAUUSD: 30
   # Spread-Cap in klassischen FX-Pips (used when broker gives us pips)
   max_spread_pips:
     EURUSD: 2.0
