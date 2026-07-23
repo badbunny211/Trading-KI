@@ -138,8 +138,10 @@ def apply_risk_shape(read: "ChartRead", symbol: str, cfg) -> None:
         )
         dist = max_dist
 
-    # Force TP = min_rr_ratio × SL-distance
-    rr_target = float(risk_cfg.get("min_rr_ratio", 4.0))
+    # Force TP = target_rr_ratio × SL-distance (Default 4:1 = 80/20).
+    # Fallback auf min_rr_ratio damit alte Test-Configs weiterhin funktionieren.
+    rr_target = float(risk_cfg.get("target_rr_ratio",
+                                   risk_cfg.get("min_rr_ratio", 4.0)))
     if dist <= 0:
         return
     if read.direction == "long":

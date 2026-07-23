@@ -79,15 +79,33 @@ sessions:
       end:   "21:00"
   weekend_blackout: true            # Fr 22:00 UTC – So 22:00 UTC keine Trades
 
+# ---- Signal-Quality gates ------------------------------------
+# Die KI feuert NUR wenn alle drei Bedingungen zutreffen:
+#   - Grade A oder B (day_ranker composite ≥ 65 %)
+#   - score ≥ min_confidence
+#   - Symbol nicht im Cooldown
+signals:
+  min_confidence: 0.75              # nur Setups mit ≥ 75 % Composite-Score
+  only_grade_a_b: true
+  cooldown_minutes_per_symbol: 60   # kein neues Signal pro Symbol innerhalb 60 min
+  max_signals_per_day: 20           # globaler Deckel
+
 # ---- Risk management (HARD LIMITS – enforced in code) --------
 risk:
-  risk_per_trade_pct: 0.5           # % of account equity risked per trade
+  # Zielrisiko pro Trade (position_sizer berechnet Lot-Groesse danach).
+  risk_per_trade_pct: 1.0
+  # Absolute Grenze — order_validator blockt jede Order deren tatsaechliches
+  # Money-Risiko diese Prozentzahl vom aktuellen Equity ueberschreitet.
+  # Darf nie ueber 2.0 (die Praeferenz des Nutzers).
+  max_risk_per_trade_pct: 2.0
   max_concurrent_positions: 3
   max_daily_loss_pct: 2.0           # kill-switch: stop trading for the day
   max_weekly_loss_pct: 5.0
-  # 4:1 Reward-to-Risk gate → 80 % Gewinn / 20 % Verlust pro Trade-Idee.
-  # Signale mit schlechterem Verhaeltnis werden hart verworfen.
-  min_rr_ratio: 4.0
+  # Minimum-Reward-Risk-Verhaeltnis. Setups darunter werden verworfen.
+  min_rr_ratio: 1.5
+  # Ziel-RR den apply_risk_shape jedem Setup gibt (kann > min_rr sein).
+  # Bei 4.0 ist jedes Signal 80/20-verteilt: 4 Einheiten Gewinn pro 1 Einheit Risiko.
+  target_rr_ratio: 4.0
   # SL darf nie weiter als max_sl_pips vom Entry entfernt sein — cappt
   # ausufernde ATR-Ausschlaege. Fehlt ein Symbol, greift `default`.
   max_sl_pips:

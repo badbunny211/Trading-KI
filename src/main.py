@@ -34,6 +34,7 @@ from loguru import logger
 from .analysis.signal import build_signal
 from .analysis.tv_signal import build_tv_signal
 from .analysis.chart_analyzer import ChartRead, analyze as analyze_chart
+from .analysis.cooldown import CooldownTracker, build_reason
 from .analysis.day_ranker import rank_symbol, build_summary, Ranked
 from .config import Config, effective_live, load_config
 from .dashboard.server import start_dashboard
@@ -44,6 +45,7 @@ from .execution.paper import PaperBroker
 from .notify.pushover import Notifier
 from .patterns_engine.user_patterns import load_patterns
 from .risk import guards as G
+from .risk.order_validator import validate_order
 from .risk.position_sizer import calc_lot_size
 
 
@@ -87,6 +89,15 @@ class Engine:
 
         # Macro snapshot cached between ticks
         self._macro: dict[str, Any] = {}
+
+        # Cooldown tracker — rate-limits signals per symbol
+        sig_cfg = (cfg.raw.get("signals") or {})
+        self._cooldown = CooldownTracker(
+            min_minutes_per_symbol=int(sig_cfg.get("cooldown_minutes_per_symbol", 60)),
+            max_per_day=int(sig_cfg.get("max_signals_per_day", 20)),
+        )
+        self._min_confidence = float(sig_cfg.get("min_confidence", 0.75))
+        self._only_grade_a_b = bool(sig_cfg.get("only_grade_a_b", True))
 
         # Dashboard bootstrap
         self.state.set_meta(trading_mode=cfg.trading_mode,
@@ -300,6 +311,19 @@ class Engine:
         if signal is None:
             return ranked
 
+        # 3b. Confidence + Grade + Cooldown — Rate-Limiting BEVOR wir guards laufen
+        if ranked is not None:
+            if self._only_grade_a_b and ranked.grade not in ("A", "B"):
+                logger.debug(f"{symbol}: below Grade A/B ({ranked.grade}) — skipping")
+                return ranked
+            if ranked.score < self._min_confidence:
+                logger.debug(f"{symbol}: confidence {ranked.score:.2%} < {self._min_confidence:.0%}")
+                return ranked
+        can, why = self._cooldown.can_fire(symbol)
+        if not can:
+            self.state.log_event("cooldown", f"{symbol}: {why}")
+            return ranked
+
         # 4. guards
         gate = G.gate_new_trade(
             state=self.risk_state,
@@ -330,15 +354,37 @@ class Engine:
             logger.info(f"{symbol}: lot size 0 — skipping")
             return ranked
 
+        # 5b. Harte Pre-Order-Validierung: 1–2 % Risk-Cap + RR-Konsistenz.
+        val = validate_order(
+            symbol=signal.symbol, direction=signal.direction,
+            entry=signal.entry, stop_loss=signal.stop_loss,
+            take_profit=signal.take_profit, lots=lots,
+            account_equity=self.broker.account_equity(),  # type: ignore[attr-defined]
+            info=info, cfg=cfg,
+        )
+        if not val.ok:
+            logger.warning(f"{symbol}: order blocked by validator — {val.reason}")
+            self.state.log_event("guard", f"{symbol}: validator blocked — {val.reason}")
+            if cfg.notifications.get("send_signals", True):
+                self.notifier.guard(f"{symbol}: order blocked — {val.reason}")
+            return ranked
+
         # 6. notify + (maybe) execute
+        reason = build_reason(ranked) if ranked else "signal"
         if cfg.notifications.get("send_signals", True):
             headline = read.headline() if read else ""
             self.notifier.signal(signal, extra=headline)
+        self._cooldown.mark_fired(symbol)
         self.state.log_signal({
             "symbol": signal.symbol, "direction": signal.direction,
             "entry": signal.entry, "stop_loss": signal.stop_loss,
             "take_profit": signal.take_profit, "confidence": signal.confidence,
             "rr": signal.rr, "regime": (read.regime if read else ""),
+            "reason": reason,
+            "risk_pct": val.risk_pct, "risk_money": val.risk_money,
+            "lots": lots,
+            "grade": (ranked.grade if ranked else ""),
+            "grade_score": (ranked.score if ranked else 0.0),
         })
 
         # Execution: require BOTH config live AND the dashboard toggle.

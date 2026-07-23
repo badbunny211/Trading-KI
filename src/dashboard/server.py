@@ -209,7 +209,58 @@ button:focus-visible { outline:2px solid var(--signal); outline-offset:2px; }
 .legend-sl::before { background:var(--short); }
 .legend-tp::before { background:var(--long); }
 
-.footer { padding:14px 22px; border-top:1px solid var(--border); color:var(--dim); font-size:11.5px; background:var(--panel); }
+.footer { padding:14px 22px; border-top:1px solid var(--border); color:var(--dim); font-size:11.5px; background:var(--panel); padding-bottom:132px; }
+
+/* ── Live-Trade-Leiste (fixed footer bar) ─────────────────── */
+.livebar {
+  position:fixed; left:0; right:0; bottom:0; z-index:30;
+  background:linear-gradient(180deg, transparent 0%, var(--panel) 20%);
+  border-top:1px solid var(--border);
+  padding:10px 16px 12px;
+  backdrop-filter:blur(8px);
+}
+.livebar-head {
+  display:flex; align-items:center; justify-content:space-between;
+  margin-bottom:8px;
+}
+.livebar-head h2 { margin:0; }
+.livebar-head .meta { font-family:var(--mono); font-size:10.5px; color:var(--dim); letter-spacing:0.06em; }
+.livebar-track {
+  display:flex; gap:10px; overflow-x:auto; padding-bottom:6px;
+  scrollbar-width:thin;
+}
+.livebar-track::-webkit-scrollbar { height:6px; }
+.livebar-track::-webkit-scrollbar-thumb { background:var(--border); border-radius:3px; }
+.trade-card {
+  flex:0 0 320px; border:1px solid var(--border); background:var(--raised);
+  border-radius:4px; padding:10px 12px; display:flex; flex-direction:column; gap:6px;
+  border-left-width:3px;
+}
+.trade-card.long { border-left-color:var(--long); }
+.trade-card.short { border-left-color:var(--short); }
+.trade-card .head { display:flex; align-items:baseline; justify-content:space-between; }
+.trade-card .name { font-family:var(--mono); font-size:14px; font-weight:600; }
+.trade-card .dir { font-family:var(--mono); font-size:11px; padding:2px 7px; border-radius:2px; text-transform:uppercase; letter-spacing:0.06em; font-weight:600; }
+.trade-card .dir.long { background:var(--long-bg); color:var(--long); }
+.trade-card .dir.short { background:var(--short-bg); color:var(--short); }
+.trade-card .row { display:flex; gap:10px; font-family:var(--mono); font-size:11.5px; font-variant-numeric:tabular-nums; flex-wrap:wrap; }
+.trade-card .row .k { color:var(--dim); font-size:9.5px; text-transform:uppercase; letter-spacing:0.10em; margin-right:2px; }
+.trade-card .row .v { color:var(--fg); }
+.trade-card .row .v.sl { color:var(--short); }
+.trade-card .row .v.tp { color:var(--long); }
+.trade-card .time { font-family:var(--mono); font-size:10px; color:var(--dim); letter-spacing:0.06em; }
+.trade-card .reason { font-family:var(--mono); font-size:11px; color:var(--muted); line-height:1.35; }
+.trade-card .badge {
+  display:inline-block; padding:1px 6px; font-family:var(--mono);
+  font-size:9.5px; letter-spacing:0.08em; text-transform:uppercase;
+  background:rgba(240,180,41,0.18); color:var(--signal);
+  border:1px solid rgba(240,180,41,0.35); border-radius:2px;
+}
+.livebar-empty {
+  padding:14px 16px; text-align:center; color:var(--dim); font-family:var(--sans);
+  font-size:12px;
+}
+
 .feed::-webkit-scrollbar, .overlay-card::-webkit-scrollbar { width:8px; }
 .feed::-webkit-scrollbar-thumb, .overlay-card::-webkit-scrollbar-thumb { background:var(--border); border-radius:4px; }
 @media (prefers-reduced-motion: reduce) { * { animation:none !important; transition:none !important; } }
@@ -322,6 +373,15 @@ button:focus-visible { outline:2px solid var(--signal); outline-offset:2px; }
 <footer class="footer">
   Trading-KI · Datenquelle TradingView MCP + Yahoo (Intraday) · Refresh alle <span id="refresh-s">–</span>s
 </footer>
+
+<!-- Live-Trade-Leiste: fest unten, horizontal scrollbar -->
+<section class="livebar" id="livebar">
+  <div class="livebar-head">
+    <h2>Live-Trades · zuletzt gefeuerte Signale</h2>
+    <span class="meta"><span id="lb-count">0</span> Signale · Cooldown 60 min pro Symbol</span>
+  </div>
+  <div class="livebar-track" id="livebar-track"></div>
+</section>
 
 <div class="overlay" id="overlay" data-open="false">
   <div class="overlay-card">
@@ -643,8 +703,42 @@ async function fetchState() {
     renderHero(s);
     renderSymbols(s);
     renderFeeds(s);
+    renderLivebar(s);
     if (OPEN_DETAIL) renderDetail();
   } catch (e) {}
+}
+
+function renderLivebar(s) {
+  const track = document.getElementById("livebar-track");
+  const sigs = (s.signals || []).slice().reverse();
+  document.getElementById("lb-count").textContent = sigs.length;
+  if (sigs.length === 0) {
+    track.innerHTML = `<div class="livebar-empty">Kein aktives Signal. Die KI wartet auf einen Setup mit Grade A/B und ≥ 75 % Konfidenz.</div>`;
+    return;
+  }
+  track.innerHTML = sigs.slice(0, 8).map(sg => {
+    const d = symbolDigits(sg.symbol);
+    const dir = (sg.direction || "").toLowerCase();
+    const grade = sg.grade ? `<span class="badge">Grade ${sg.grade}</span>` : "";
+    const risk = sg.risk_pct ? `<span class="k">RISK</span><span class="v">${Number(sg.risk_pct).toFixed(2)} %</span>` : "";
+    const lots = sg.lots ? `<span class="k">LOT</span><span class="v">${Number(sg.lots).toFixed(2)}</span>` : "";
+    return `
+      <div class="trade-card ${dir}">
+        <div class="head">
+          <span class="name">${sg.symbol}</span>
+          <span class="dir ${dir}">${(sg.direction || "").toUpperCase()}</span>
+        </div>
+        <div class="row">
+          <span><span class="k">ENTRY</span><span class="v">${fmt(sg.entry, d)}</span></span>
+          <span><span class="k">SL</span><span class="v sl">${fmt(sg.stop_loss, d)}</span></span>
+          <span><span class="k">TP</span><span class="v tp">${fmt(sg.take_profit, d)}</span></span>
+          <span><span class="k">R:R</span><span class="v">${fmt(sg.rr, 2)}</span></span>
+        </div>
+        <div class="row">${risk}${lots}${grade}</div>
+        <div class="time">${sg.time || ""}</div>
+        <div class="reason">${sg.reason || sg.regime || "signal"}</div>
+      </div>`;
+  }).join("");
 }
 function renderFeeds(s) {
   const sf = document.getElementById("signal-feed");
@@ -652,11 +746,15 @@ function renderFeeds(s) {
   if (s.signals.length === 0) {
     sf.innerHTML = `<div class="feed-row" style="color:var(--dim); font-family:var(--sans);">Noch keine Signale.</div>`;
   } else {
-    sf.innerHTML = s.signals.slice().reverse().slice(0, 30).map(sg => `
-      <div class="feed-row ${sg.direction||''}">
+    sf.innerHTML = s.signals.slice().reverse().slice(0, 30).map(sg => {
+      const d = symbolDigits(sg.symbol);
+      const rc = sg.reason ? `<div class="msg" style="color:var(--muted); font-size:11px;">${sg.reason}</div>` : "";
+      return `<div class="feed-row ${sg.direction||''}">
         <div class="time">${sg.time}</div>
-        <div class="msg"><strong>${sg.symbol}</strong> ${(sg.direction||'').toUpperCase()} @ ${fmt(sg.entry, symbolDigits(sg.symbol))} · SL ${fmt(sg.stop_loss, symbolDigits(sg.symbol))} · TP ${fmt(sg.take_profit, symbolDigits(sg.symbol))} · rr ${fmt(sg.rr,2)}</div>
-      </div>`).join("");
+        <div class="msg"><strong>${sg.symbol}</strong> ${(sg.direction||'').toUpperCase()} @ ${fmt(sg.entry, d)} · SL ${fmt(sg.stop_loss, d)} · TP ${fmt(sg.take_profit, d)} · rr ${fmt(sg.rr,2)}</div>
+        ${rc}
+      </div>`;
+    }).join("");
   }
   const ef = document.getElementById("event-feed");
   if (s.events.length === 0) {
