@@ -1,0 +1,32 @@
+{
+  "name":       "bullish_engulfing_after_downtrend",
+  "direction":  "long",
+  "confidence": 0.72,
+  "timeframe":  "M15",
+  "symbols":    [],
+  "conditions": [
+    { "op": "<",
+      "left":  { "src": "close", "offset": 1 },
+      "right": { "src": "open",  "offset": 1 } },
+
+    { "op": ">",
+      "left":  { "src": "close" },
+      "right": { "src": "open" } },
+
+    { "op": ">",
+      "left":  { "src": "close" },
+      "right": { "src": "open",  "offset": 1 } },
+
+    { "op": "<",
+      "left":  { "src": "open" },
+      "right": { "src": "close", "offset": 1 } },
+
+    { "op": "<",
+      "left":  { "src": "close", "offset": 1 },
+      "right": { "src": "ema", "period": 20 } },
+
+    { "op": "<",
+      "left":  { "src": "rsi", "period": 14 },
+      "right": { "const": 45 } }
+  ]
+}

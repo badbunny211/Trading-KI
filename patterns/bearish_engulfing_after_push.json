@@ -1,0 +1,32 @@
+{
+  "name":       "bearish_engulfing_after_push",
+  "direction":  "short",
+  "confidence": 0.72,
+  "timeframe":  "M15",
+  "symbols":    [],
+  "conditions": [
+    { "op": ">",
+      "left":  { "src": "close", "offset": 2 },
+      "right": { "src": "open",  "offset": 2 } },
+
+    { "op": ">",
+      "left":  { "src": "close", "offset": 1 },
+      "right": { "src": "open",  "offset": 1 } },
+
+    { "op": "<",
+      "left":  { "src": "close" },
+      "right": { "src": "open" } },
+
+    { "op": "<",
+      "left":  { "src": "close" },
+      "right": { "src": "open",  "offset": 1 } },
+
+    { "op": ">",
+      "left":  { "src": "open" },
+      "right": { "src": "close", "offset": 1 } },
+
+    { "op": ">",
+      "left":  { "src": "rsi", "period": 14 },
+      "right": { "const": 55 } }
+  ]
+}

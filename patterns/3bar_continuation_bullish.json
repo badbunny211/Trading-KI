@@ -1,0 +1,32 @@
+{
+  "name":       "3bar_continuation_bullish",
+  "direction":  "long",
+  "confidence": 0.75,
+  "timeframe":  "M15",
+  "symbols":    [],
+  "conditions": [
+    { "op": ">",
+      "left":  { "src": "close", "offset": 2 },
+      "right": { "src": "open",  "offset": 2 } },
+
+    { "op": "<",
+      "left":  { "src": "close", "offset": 1 },
+      "right": { "src": "open",  "offset": 1 } },
+
+    { "op": "<",
+      "left":  { "src": "high",  "offset": 1 },
+      "right": { "src": "high",  "offset": 2 } },
+
+    { "op": ">",
+      "left":  { "src": "low",   "offset": 1 },
+      "right": { "src": "low",   "offset": 2 } },
+
+    { "op": ">",
+      "left":  { "src": "close" },
+      "right": { "src": "open" } },
+
+    { "op": ">",
+      "left":  { "src": "close" },
+      "right": { "src": "high", "offset": 2 } }
+  ]
+}
