@@ -86,6 +86,10 @@ class Snapshot:
     session_open: bool = True
     session_name: str = "London"
     session_reason: str = ""
+    # Data source: "tradingview_mcp" | "tradingview_ta" | "mock"
+    data_source: str = "mock"
+    data_source_live: bool = False
+    data_last_fetch_ok: bool = False
 
 
 class DashboardState:
@@ -179,6 +183,12 @@ class DashboardState:
             self._snap.session_name = name
             self._snap.session_reason = reason
 
+    def set_data_source(self, source: str, fetch_ok: bool) -> None:
+        with self._lock:
+            self._snap.data_source = source
+            self._snap.data_source_live = source in ("tradingview_mcp", "tradingview_ta")
+            self._snap.data_last_fetch_ok = bool(fetch_ok)
+
     def log_event(self, kind: str, message: str) -> None:
         with self._lock:
             self._events.append({"time": _now(), "kind": kind, "message": message})
@@ -216,6 +226,11 @@ class DashboardState:
                     "open": self._snap.session_open,
                     "name": self._snap.session_name,
                     "reason": self._snap.session_reason,
+                },
+                "data_source": {
+                    "name": self._snap.data_source,
+                    "live": self._snap.data_source_live,
+                    "last_fetch_ok": self._snap.data_last_fetch_ok,
                 },
             }
 

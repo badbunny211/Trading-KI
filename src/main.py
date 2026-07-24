@@ -109,6 +109,8 @@ class Engine:
     # ---- lifecycle --------------------------------------------------------
     def start(self) -> None:
         self.feed.connect()
+        if isinstance(self.feed, TradingViewFeed):
+            self.state.set_data_source(self.feed.last_source, False)
         try:
             self.news.economic_events(force=True)
         except Exception as e:
@@ -224,6 +226,24 @@ class Engine:
                     ranked_items.append(r)
             self.state.set_ranking(build_summary(ranked_items))
             self._publish_account(equity)
+            # Datenquellen-Status: Live-Ergebnis darf nicht durch ein einzelnes
+            # fehlschlagendes Symbol zu Mock zurueckfallen. Wir zeigen die
+            # zuletzt ERFOLGREICHE Live-Quelle.
+            if isinstance(self.feed, TradingViewFeed):
+                cur = self.feed.last_source
+                any_live_symbol = any(
+                    (self.state.json().get("symbols") or {}).get(s, {}).get("price")
+                    for s in self.cfg.symbols
+                )
+                # Wenn irgendein Symbol Live-Preise geliefert hat, bevorzugen wir
+                # die Live-Quelle statt eines final gemockten Symbols.
+                if self.feed.last_fetch_ok:
+                    self.state.set_data_source(cur, True)
+                elif any_live_symbol and cur == "mock":
+                    # Behalte die vorher gesetzte Live-Quelle bei
+                    pass
+                else:
+                    self.state.set_data_source(cur, False)
         except Exception as e:
             logger.exception(f"tick failed: {e}")
             self.notifier.error(f"tick exception: {e!r}")

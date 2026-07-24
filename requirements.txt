@@ -5,6 +5,10 @@
 
 # Data (optional per data.source in config.yaml)
 MetaTrader5==5.0.45; sys_platform == "win32"
+# tradingview-ta ist die direkte, immer verfuegbare Live-Datenquelle
+# (kein API-Key noetig). tradingview-mcp-server ist ein groesserer, voll-
+# featured Wrapper — wenn beides installiert ist, hat MCP Vorrang.
+tradingview-ta>=3.3.0
 tradingview-mcp-server>=0.7.0
 pandas>=2.0
 numpy>=1.24

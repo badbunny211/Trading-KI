@@ -30,7 +30,18 @@ from typing import Any
 
 from loguru import logger
 
-try:  # optional, network-bound
+# ---------------------------------------------------------------------------
+# Data source detection — drei Stufen:
+#   1. tradingview_mcp (voll: TA + MTF + BTC pulse)
+#   2. tradingview_ta  (direkt: TA-Indikatoren pro Timeframe, keine MCP noetig)
+#   3. mock            (deterministisch, nur fuer Offline-Tests)
+# Wir waehlen automatisch das beste verfuegbare.
+# ---------------------------------------------------------------------------
+_TV_IMPORT_ERROR: Exception | None = None
+_TV_SOURCE = "mock"
+
+# Stufe 1: MCP-Wrapper
+try:
     from tradingview_mcp.core.services.screener_service import (  # type: ignore
         analyze_coin as _tv_analyze_coin,
         run_multi_timeframe_analysis as _tv_run_mtf,
@@ -44,14 +55,52 @@ try:  # optional, network-bound
         )
     except Exception:  # pragma: no cover
         _tv_get_btc_pulse = None  # type: ignore
-    _TV_AVAILABLE = True
-except Exception as e:  # ImportError / any upstream failure
+    _TV_SOURCE = "tradingview_mcp"
+except Exception as e:
     _tv_analyze_coin = None  # type: ignore
     _tv_run_mtf = None  # type: ignore
     _tv_get_price = None  # type: ignore
     _tv_get_btc_pulse = None  # type: ignore
-    _TV_AVAILABLE = False
     _TV_IMPORT_ERROR = e
+
+# Stufe 2: tradingview_ta direkt (leichter Fallback)
+try:
+    from tradingview_ta import TA_Handler, Interval  # type: ignore
+    _TV_TA_AVAILABLE = True
+    if _TV_SOURCE == "mock":
+        _TV_SOURCE = "tradingview_ta"
+except Exception as e:
+    TA_Handler = None  # type: ignore
+    Interval = None  # type: ignore
+    _TV_TA_AVAILABLE = False
+    if _TV_IMPORT_ERROR is None:
+        _TV_IMPORT_ERROR = e
+
+
+_TV_AVAILABLE = _TV_SOURCE != "mock"
+
+
+def data_source_active() -> str:
+    """Which TradingView backend the feed is currently talking to."""
+    return _TV_SOURCE
+
+
+# tradingview_ta Interval enum mapping
+if _TV_TA_AVAILABLE:
+    _TA_INTERVAL = {
+        "1m":  Interval.INTERVAL_1_MINUTE,
+        "5m":  Interval.INTERVAL_5_MINUTES,
+        "15m": Interval.INTERVAL_15_MINUTES,
+        "30m": Interval.INTERVAL_30_MINUTES,
+        "1h":  Interval.INTERVAL_1_HOUR,
+        "2h":  Interval.INTERVAL_2_HOURS,
+        "4h":  Interval.INTERVAL_4_HOURS,
+        "1D":  Interval.INTERVAL_1_DAY,
+        "1W":  Interval.INTERVAL_1_WEEK,
+        "1M":  Interval.INTERVAL_1_MONTH,
+    }
+else:
+    _TA_INTERVAL = {}
 
 
 # ---------------------------------------------------------------------------
@@ -135,14 +184,29 @@ class TradingViewFeed:
         self._intraday_ttl = int(
             (cfg.raw.get("dashboard") or {}).get("intraday_cache_seconds", 60)
         )
+        # Runtime data-source tracking (welche Quelle lieferte den letzten Snapshot)
+        self._last_source: str = _TV_SOURCE
+        self._last_fetch_ok: bool = False
+
+    @property
+    def last_source(self) -> str:
+        return self._last_source
+
+    @property
+    def last_fetch_ok(self) -> bool:
+        return self._last_fetch_ok
 
     # ---- lifecycle ---------------------------------------------------------
     def connect(self) -> None:
-        if not _TV_AVAILABLE:
+        if _TV_SOURCE == "tradingview_mcp":
+            logger.info("TradingView data source: tradingview_mcp (voll)")
+        elif _TV_SOURCE == "tradingview_ta":
+            logger.info("TradingView data source: tradingview_ta (echte Live-Daten direkt)")
+        else:
             logger.warning(
-                "tradingview_mcp not importable ({!r}); using mock TradingView "
-                "responses. Install `pip install tradingview-mcp-server` for "
-                "real data.".format(_TV_IMPORT_ERROR)
+                "TradingView-Quellen nicht importierbar ({!r}). "
+                "Fallback auf MOCK-Daten. Installiere `pip install tradingview-ta` "
+                "fuer echte Live-Daten (kein API-Key noetig).".format(_TV_IMPORT_ERROR)
             )
         self._connected = True
 
@@ -173,22 +237,35 @@ class TradingViewFeed:
 
     # ---- public API used by the engine ------------------------------------
     def snapshot(self, symbol: str, timeframe: str) -> TVSnapshot:
-        """Return one entry-timeframe read from TradingView."""
+        """Return one entry-timeframe read from TradingView (echt oder Mock)."""
         exchange = self.exchange_for(symbol)
         tv_tf = tf_to_tv(timeframe)
-        if _TV_AVAILABLE and _tv_analyze_coin is not None:
+        # 1. MCP-Pfad (voll)
+        if _tv_analyze_coin is not None:
             try:
                 raw = _tv_analyze_coin(symbol, exchange, tv_tf)  # type: ignore[misc]
                 if isinstance(raw, dict) and "error" not in raw:
+                    self._last_source = "tradingview_mcp"; self._last_fetch_ok = True
                     return _snapshot_from_tv(symbol, exchange, tv_tf, raw)
-                logger.debug(f"{symbol}: TV upstream error, falling back — {raw}")
-            except Exception as e:  # pragma: no cover — network
-                logger.warning(f"{symbol}: TV analyze_coin failed: {e!r}")
+                logger.debug(f"{symbol}: TV MCP upstream error, versuche tradingview_ta")
+            except Exception as e:
+                logger.warning(f"{symbol}: TV MCP analyze_coin failed: {e!r}")
+        # 2. tradingview_ta direkt (echte Live-Daten ohne MCP)
+        if _TV_TA_AVAILABLE:
+            try:
+                snap = _snapshot_via_ta(symbol, exchange, tv_tf)
+                if snap is not None:
+                    self._last_source = "tradingview_ta"; self._last_fetch_ok = True
+                    return snap
+            except Exception as e:
+                logger.warning(f"{symbol}: tradingview_ta live fetch failed: {e!r}")
+        # 3. Mock — nur wenn beide Live-Pfade fehlschlagen
+        self._last_source = "mock"; self._last_fetch_ok = False
         return _mock_snapshot(symbol, exchange, tv_tf)
 
     def multi_timeframe(self, symbol: str) -> TVMultiTimeframe:
         exchange = self.exchange_for(symbol)
-        if _TV_AVAILABLE and _tv_run_mtf is not None:
+        if _tv_run_mtf is not None:
             try:
                 from tradingview_mcp.core.utils.validators import (  # type: ignore
                     normalize_tradingview_symbol,
@@ -197,8 +274,14 @@ class TradingViewFeed:
                 raw = _tv_run_mtf(full, exchange)  # type: ignore[misc]
                 if isinstance(raw, dict) and "error" not in raw:
                     return _mtf_from_tv(symbol, raw)
-            except Exception as e:  # pragma: no cover — network
-                logger.warning(f"{symbol}: TV mtf failed: {e!r}")
+            except Exception as e:
+                logger.warning(f"{symbol}: TV MCP mtf failed: {e!r}")
+        # Fallback: tradingview_ta per Timeframe abfragen
+        if _TV_TA_AVAILABLE:
+            try:
+                return _mtf_via_ta(symbol, exchange)
+            except Exception as e:
+                logger.warning(f"{symbol}: TV-TA mtf failed: {e!r}")
         return _mock_mtf(symbol)
 
     def bitcoin_pulse(self) -> dict[str, Any]:
@@ -338,6 +421,195 @@ def _mtf_from_tv(symbol: str, raw: dict) -> TVMultiTimeframe:
     if bear >= total - 1 and bear > bull:
         return TVMultiTimeframe(symbol=symbol, aligned=True, trend="bearish", bias_per_tf=per_tf, raw=raw)
     return TVMultiTimeframe(symbol=symbol, aligned=False, trend="mixed", bias_per_tf=per_tf, raw=raw)
+
+
+# ---------------------------------------------------------------------------
+# tradingview_ta adapter — echte Live-Daten ohne MCP-Wrapper
+# ---------------------------------------------------------------------------
+def _ta_screener_for(exchange: str, symbol: str = "") -> str:
+    """Map exchange → tradingview_ta screener bucket."""
+    ex = (exchange or "").upper()
+    sym = (symbol or "").upper()
+    # Metals on OANDA sit under 'cfd', not 'forex'. But TVC hosts them as 'cfd' too.
+    if sym in ("XAUUSD", "XAGUSD", "XAUEUR"):
+        return "cfd"
+    if ex in ("BINANCE", "KUCOIN", "BYBIT", "MEXC", "OKX", "COINBASE"):
+        return "crypto"
+    if ex in ("OANDA", "FX_IDC", "FOREXCOM", "SAXO", "PEPPERSTONE", "ICMARKETS"):
+        return "forex"
+    return "cfd"
+
+
+_METAL_VENUES = ("OANDA", "TVC", "FX_IDC", "CAPITALCOM", "FOREXCOM")
+
+
+def _ta_candidates(symbol: str, exchange: str):
+    """Yield (symbol, exchange, screener) tuples to try in order for tradingview_ta.
+
+    Fuer Metalle mehrere Venue-Fallbacks (OANDA → TVC → CAPITALCOM), fuer FX
+    zuerst die konfigurierte Venue.
+    """
+    sym = symbol.upper()
+    if sym in ("XAUUSD", "XAGUSD"):
+        # Manche Venues verwenden GOLD/SILVER-Alias
+        aliases = {"XAUUSD": ("GOLD", "XAUUSD"), "XAGUSD": ("SILVER", "XAGUSD")}
+        for venue in _METAL_VENUES:
+            for s in aliases[sym]:
+                yield s, venue, "cfd"
+    else:
+        yield sym, exchange, _ta_screener_for(exchange, sym)
+
+
+def _snapshot_via_ta(symbol: str, exchange: str, timeframe: str) -> "TVSnapshot | None":
+    """Fetch echte TA-Indikatoren via ``tradingview_ta`` und in ``TVSnapshot``
+    normalisieren — passt in dieselbe Form wie der MCP-Pfad. Fuer Metalle
+    werden mehrere Venue-Alias-Kombinationen durchprobiert.
+    """
+    interval = _TA_INTERVAL.get(timeframe, _TA_INTERVAL.get("15m"))
+    if interval is None:
+        return None
+    analysis = None
+    last_err: Exception | None = None
+    for sym_try, ex_try, screener in _ta_candidates(symbol, exchange):
+        try:
+            handler = TA_Handler(symbol=sym_try, exchange=ex_try,
+                                 screener=screener, interval=interval)
+            analysis = handler.get_analysis()
+            if analysis and getattr(analysis, "indicators", None):
+                break
+        except Exception as e:
+            last_err = e
+            analysis = None
+            continue
+    if not analysis or not getattr(analysis, "indicators", None):
+        if last_err:
+            logger.debug(f"{symbol}: TA venue fallbacks exhausted — {last_err!r}")
+        return None
+    ind_raw = analysis.indicators
+    close = float(ind_raw.get("close") or 0.0)
+    if close <= 0:
+        return None
+    open_p = float(ind_raw.get("open") or close)
+    high = float(ind_raw.get("high") or close)
+    low = float(ind_raw.get("low") or close)
+
+    # Structured indicators dict — same shape our downstream code expects
+    def _rsi_signal(v):
+        if v is None: return "Neutral"
+        if v > 70: return "Overbought"
+        if v < 30: return "Oversold"
+        return "Neutral"
+
+    rsi_v = ind_raw.get("RSI")
+    atr_v = ind_raw.get("ATR")
+    adx_v = ind_raw.get("ADX")
+    ema9 = ind_raw.get("EMA9")
+    ema20 = ind_raw.get("EMA20")
+    ema50 = ind_raw.get("EMA50")
+    ema200 = ind_raw.get("EMA200")
+    macd_line = ind_raw.get("MACD.macd")
+    macd_sig = ind_raw.get("MACD.signal")
+    bb_up = ind_raw.get("BB.upper")
+    bb_lo = ind_raw.get("BB.lower")
+    sma20 = ind_raw.get("SMA20")
+
+    macd_cross = "Neutral"
+    if macd_line is not None and macd_sig is not None:
+        macd_cross = "Bullish" if macd_line > macd_sig else "Bearish"
+    bbw = None
+    if bb_up and bb_lo and sma20:
+        try:
+            bbw = (bb_up - bb_lo) / sma20
+        except Exception:
+            bbw = None
+    bb_pos = "Unknown"
+    if close and bb_up and bb_lo:
+        if close > bb_up: bb_pos = "Above Upper Band"
+        elif close < bb_lo: bb_pos = "Below Lower Band"
+        elif sma20 and close > sma20: bb_pos = "Upper Half"
+        else: bb_pos = "Lower Half"
+
+    # Pivot-based S/R (Classic pivots come out of tradingview_ta)
+    r1 = ind_raw.get("Pivot.M.Classic.R1")
+    s1 = ind_raw.get("Pivot.M.Classic.S1")
+
+    indicators = {
+        "rsi": {"value": rsi_v, "signal": _rsi_signal(rsi_v)},
+        "atr": {"value": atr_v,
+                "percent_of_price": (atr_v / close * 100) if atr_v else None,
+                "volatility": "High" if (atr_v and close and atr_v/close*100 > 3)
+                              else "Medium" if (atr_v and close and atr_v/close*100 > 1.5)
+                              else "Low"},
+        "ema": {"ema9": ema9, "ema20": ema20, "ema50": ema50, "ema200": ema200, "signals": []},
+        "macd": {"macd_line": macd_line, "signal_line": macd_sig,
+                 "histogram": (macd_line - macd_sig) if (macd_line and macd_sig) else None,
+                 "crossover": macd_cross},
+        "adx": {"value": adx_v,
+                "trend_strength": "Strong Trend" if adx_v and adx_v >= 25
+                                  else "Moderate" if adx_v and adx_v >= 20
+                                  else "Weak/No Trend"},
+        "bollinger_bands": {"upper": bb_up, "middle": sma20, "lower": bb_lo,
+                            "width": bbw, "position": bb_pos},
+        "support_resistance": {
+            "nearest_support": s1,
+            "nearest_resistance": r1,
+        },
+    }
+
+    # Market structure verdict
+    summary = getattr(analysis, "summary", {}) or {}
+    reco = summary.get("RECOMMENDATION", "") or ""
+    ms_trend = "Bullish" if "BUY" in reco else "Bearish" if "SELL" in reco else "Neutral"
+
+    return TVSnapshot(
+        symbol=symbol, exchange=exchange, timeframe=timeframe,
+        price=close, open=open_p, high=high, low=low,
+        volume=ind_raw.get("volume"),
+        indicators=indicators,
+        market_structure={"trend": ms_trend,
+                          "trend_strength": indicators["adx"]["trend_strength"]},
+        tf_context={"bias": ms_trend, "bias_reasons": [f"TV summary: {reco}"]},
+        tv_recommendation={"overall_signal": reco or "NEUTRAL"},
+        raw={"source": "tradingview_ta", "recommendation": reco},
+    )
+
+
+def _mtf_via_ta(symbol: str, exchange: str) -> "TVMultiTimeframe":
+    """Multi-Timeframe-Alignment via tradingview_ta: pro Timeframe einzeln
+    das Summary-Recommendation holen und in bullish/bearish/neutral mappen."""
+    per_tf: dict[str, str] = {}
+    trends: list[str] = []
+    screener = _ta_screener_for(exchange)
+    tfs = (("1W", "1W"), ("1D", "1D"), ("4h", "4h"), ("1h", "1h"), ("15m", "15m"))
+    for label, tv_tf in tfs:
+        iv = _TA_INTERVAL.get(tv_tf)
+        if iv is None:
+            continue
+        try:
+            handler = TA_Handler(symbol=symbol, exchange=exchange,
+                                 screener=screener, interval=iv)
+            analysis = handler.get_analysis()
+            reco = ((getattr(analysis, "summary", {}) or {}).get("RECOMMENDATION") or "").upper()
+            if "BUY" in reco: bias = "bullish"
+            elif "SELL" in reco: bias = "bearish"
+            else: bias = "neutral"
+            per_tf[label] = bias
+            trends.append(bias)
+        except Exception:
+            continue
+    if not trends:
+        return _mock_mtf(symbol)
+    bull = sum(1 for b in trends if b == "bullish")
+    bear = sum(1 for b in trends if b == "bearish")
+    total = len(trends)
+    if bull >= total - 1 and bull > bear:
+        return TVMultiTimeframe(symbol=symbol, aligned=True, trend="bullish",
+                                bias_per_tf=per_tf, raw={"source": "tradingview_ta"})
+    if bear >= total - 1 and bear > bull:
+        return TVMultiTimeframe(symbol=symbol, aligned=True, trend="bearish",
+                                bias_per_tf=per_tf, raw={"source": "tradingview_ta"})
+    return TVMultiTimeframe(symbol=symbol, aligned=False, trend="mixed",
+                            bias_per_tf=per_tf, raw={"source": "tradingview_ta"})
 
 
 def _yahoo_symbol(symbol: str) -> str:

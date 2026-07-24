@@ -63,9 +63,20 @@ source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-Der TradingView-MCP-Client (`tradingview-mcp-server`) ist die Default-
-Datenquelle und funktioniert auf **allen OS ohne Broker-Konto**.
-`MetaTrader5` wird nur auf Windows installiert.
+Datenquellen-Reihenfolge (automatisch):
+
+1. **`tradingview-mcp-server`** — voll-featured, wenn installiert
+2. **`tradingview-ta`** — direkter Live-Zugriff auf TradingView-Indikatoren
+   (kein API-Key nötig, immer verfügbar)
+3. **Mock** — deterministische Fake-Daten, nur wenn beide Live-Quellen
+   fehlen
+
+Der aktuell aktive Modus steht **oben rechts im Dashboard**:
+`TradingView · Live` (grün), `TV MCP · Live` (grün) oder
+`Mock (keine Live-Daten!)` (rot). Wenn du Rot siehst, laufen keine echten
+Marktdaten und die App macht nur Simulation.
+
+`MetaTrader5` wird nur auf Windows installiert (Auto-Trading).
 
 ### 2. Secrets
 

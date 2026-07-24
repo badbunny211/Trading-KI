@@ -301,6 +301,7 @@ button:focus-visible { outline:2px solid var(--signal); outline-offset:2px; }
     </div>
   </div>
   <div class="session">
+    <span class="session-pill" id="data-pill" data-open="true" title="Datenquelle"><span id="data-label">Live</span></span>
     <span class="session-pill" id="session-pill" data-open="true"><span id="session-label">London</span></span>
     <span class="session-dot"></span>
     <span class="now mono" id="now">–</span>
@@ -724,6 +725,15 @@ async function fetchState() {
     const pill = document.getElementById("session-pill");
     pill.dataset.open = ss.open ? "true" : "false";
     document.getElementById("session-label").textContent = ss.open ? (ss.name || "Open") : "Closed";
+    // Data-source pill: live (green) vs. mock (red)
+    const ds = s.data_source || {};
+    const dpill = document.getElementById("data-pill");
+    dpill.dataset.open = ds.live ? "true" : "false";
+    const dlab = ds.name === "tradingview_mcp" ? "TV MCP · Live"
+               : ds.name === "tradingview_ta"  ? "TradingView · Live"
+               : "Mock (keine Live-Daten!)";
+    document.getElementById("data-label").textContent = dlab;
+    dpill.title = "Datenquelle: " + (ds.name || "unknown") + (ds.last_fetch_ok ? " · Letzter Fetch OK" : " · Kein Live-Fetch");
     // KPIs
     document.getElementById("equity").textContent = fmt(s.equity, 2);
     document.getElementById("equity-sub").textContent = "start 10 000.00";
