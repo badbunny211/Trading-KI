@@ -31,6 +31,11 @@ class SymbolCard:
     grade: str = ""              # "A" | "B" | "C" | "D" | ""
     grade_score: float = 0.0     # 0..1
     grade_reasons: list[str] = field(default_factory=list)
+    # New — Live-Reversal-Detector output
+    reversal_direction: str = ""     # expect_up / expect_down / continue_up / ... / wait
+    reversal_score: float = 0.0
+    reversal_note: str = ""
+    suggested_order: dict = field(default_factory=dict)
 
 
 @dataclass

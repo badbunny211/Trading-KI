@@ -167,6 +167,30 @@ button:focus-visible { outline:2px solid var(--signal); outline-offset:2px; }
 .tf-cell.bullish { color:var(--long); border-color:rgba(62,194,143,0.35); background:var(--long-bg); }
 .tf-cell.bearish { color:var(--short); border-color:rgba(228,87,60,0.35); background:var(--short-bg); }
 
+/* ── Live-Reversal-Analyse-Block in each card ────────────── */
+.rev { display:flex; flex-direction:column; gap:6px; padding:8px 10px; border-radius:3px; background:var(--panel-2, #181C22); border-left:3px solid var(--dim); }
+.rev.expect_up { border-left-color:var(--long); background:rgba(62,194,143,0.06); }
+.rev.expect_down { border-left-color:var(--short); background:rgba(228,87,60,0.06); }
+.rev.continue_up { border-left-color:var(--long); }
+.rev.continue_down { border-left-color:var(--short); }
+.rev.wait { border-left-color:var(--dim); }
+.rev-head { display:flex; align-items:center; gap:8px; font-family:var(--mono); font-size:11px; text-transform:uppercase; letter-spacing:0.08em; font-weight:600; }
+.rev-head .light { width:10px; height:10px; border-radius:50%; background:var(--dim); }
+.rev.expect_up .rev-head .light { background:var(--long); box-shadow:0 0 6px var(--long); }
+.rev.expect_down .rev-head .light { background:var(--short); box-shadow:0 0 6px var(--short); }
+.rev.continue_up .rev-head .light { background:var(--long); opacity:0.6; }
+.rev.continue_down .rev-head .light { background:var(--short); opacity:0.6; }
+.rev.wait .rev-head .light { background:var(--warn); opacity:0.7; }
+.rev-note { font-size:11.5px; color:var(--fg); line-height:1.4; }
+.rev-order { display:flex; gap:8px; flex-wrap:wrap; align-items:center; font-family:var(--mono); font-size:11px; }
+.rev-order .ot { padding:2px 7px; border-radius:2px; font-weight:600; letter-spacing:0.06em; text-transform:uppercase; }
+.rev-order .ot.buy_market, .rev-order .ot.buy_limit { background:var(--long-bg); color:var(--long); border:1px solid rgba(62,194,143,0.35); }
+.rev-order .ot.sell_market, .rev-order .ot.sell_limit { background:var(--short-bg); color:var(--short); border:1px solid rgba(228,87,60,0.35); }
+.rev-order .ot.wait { background:var(--raised); color:var(--muted); border:1px solid var(--border-soft); }
+.rev-order .k { color:var(--dim); font-size:9.5px; letter-spacing:0.10em; text-transform:uppercase; margin-right:2px; }
+.rev-order .v.sl { color:var(--short); }
+.rev-order .v.tp { color:var(--long); }
+
 /* ── Controls (right column) ──────────────────────────────────── */
 .controls { display:grid; grid-template-columns:1fr; gap:10px; padding:16px; }
 .ctl { display:flex; align-items:center; justify-content:space-between; padding:12px 14px; border:1px solid var(--border); background:var(--raised); border-radius:3px; }
@@ -478,6 +502,25 @@ function symCard(c) {
     const b = (c.tf_bias || {})[tf] || "";
     return `<span class="tf-cell ${b}">${tf}</span>`;
   }).join("");
+  // Live-Reversal-Analyse-Block
+  const rev = c.reversal_direction || "wait";
+  const revLabel = { expect_up:"Umkehr nach oben", expect_down:"Umkehr nach unten", continue_up:"Aufwaerts weiter", continue_down:"Abwaerts weiter", wait:"Warten" }[rev] || "Warten";
+  const so = c.suggested_order || {};
+  let orderRow = `<span class="ot wait">WARTEN</span>`;
+  if (so.type && so.type !== "wait") {
+    const oType = so.type.replace("_"," ").toUpperCase();
+    orderRow = `<span class="ot ${so.type}">${oType}</span>` +
+      `<span><span class="k">@</span><span class="v">${fmt(so.price, digits)}</span></span>` +
+      `<span><span class="k">SL</span><span class="v sl">${fmt(so.sl, digits)}</span></span>` +
+      `<span><span class="k">TP</span><span class="v tp">${fmt(so.tp, digits)}</span></span>` +
+      `<span><span class="k">R:R</span><span class="v">${fmt(so.rr, 2)}</span></span>`;
+  }
+  const revBlock = `
+    <div class="rev ${rev}">
+      <div class="rev-head"><span class="light"></span>${revLabel} · ${Math.round((c.reversal_score||0)*100)}%</div>
+      <div class="rev-note">${c.reversal_note || "Analyse laeuft…"}</div>
+      <div class="rev-order">${orderRow}</div>
+    </div>`;
   return `
     <div class="sym ${dirCls}" data-symbol="${c.symbol}" data-grade="${grade}">
       <div class="sym-grade" data-grade="${grade}">${grade}</div>
@@ -490,6 +533,7 @@ function symCard(c) {
       </div>
       <svg class="spark" data-symbol="${c.symbol}"></svg>
       <div class="chips"><span class="chip ${c.regime}">${(c.regime||"unknown").replace("_"," ")}</span>${chipDir}</div>
+      ${revBlock}
       ${plan}
       <div class="conf"><span>conf</span><div class="bar"><div class="fill ${c.direction || 'dim'}" style="width:${Math.round((c.confidence||0)*100)}%"></div></div><span class="mono">${Math.round((c.confidence||0)*100)}%</span></div>
       <div class="tf-strip"><span class="lbl">MTF</span>${tfCells}</div>
@@ -713,7 +757,36 @@ function renderLivebar(s) {
   const sigs = (s.signals || []).slice().reverse();
   document.getElementById("lb-count").textContent = sigs.length;
   if (sigs.length === 0) {
-    track.innerHTML = `<div class="livebar-empty">Kein aktives Signal. Die KI wartet auf einen Setup mit Grade A/B und ≥ 75 % Konfidenz.</div>`;
+    // Statt leer: Live-Reversal-Empfehlungen zeigen, wenn kein Signal aktiv ist.
+    const cards = Object.values(s.symbols || {})
+      .filter(c => c.suggested_order && c.suggested_order.type && c.suggested_order.type !== "wait")
+      .sort((a,b) => (b.reversal_score||0) - (a.reversal_score||0))
+      .slice(0, 6);
+    if (cards.length === 0) {
+      track.innerHTML = `<div class="livebar-empty">Kein aktives Signal — die KI wartet. Sobald ein Setup Grade A/B + ≥ 75 % erreicht oder ein Umkehr-Punkt erkannt wird, erscheint es hier.</div>`;
+      return;
+    }
+    track.innerHTML = cards.map(c => {
+      const d = symbolDigits(c.symbol);
+      const so = c.suggested_order;
+      const dir = (so.type || "").startsWith("buy") ? "long" : "short";
+      const oType = (so.type || "").replace("_"," ").toUpperCase();
+      return `
+        <div class="trade-card ${dir}">
+          <div class="head">
+            <span class="name">${c.symbol}</span>
+            <span class="ot ${so.type}" style="font-family:var(--mono); font-size:11px; padding:2px 7px; border-radius:2px; font-weight:600; letter-spacing:0.06em;">${oType}</span>
+          </div>
+          <div class="row">
+            <span><span class="k">@</span><span class="v">${fmt(so.price, d)}</span></span>
+            <span><span class="k">SL</span><span class="v sl">${fmt(so.sl, d)}</span></span>
+            <span><span class="k">TP</span><span class="v tp">${fmt(so.tp, d)}</span></span>
+            <span><span class="k">R:R</span><span class="v">${fmt(so.rr, 2)}</span></span>
+          </div>
+          <div class="row"><span class="badge">Umkehr ${Math.round((c.reversal_score||0)*100)}%</span></div>
+          <div class="reason">${c.reversal_note || ""}</div>
+        </div>`;
+    }).join("");
     return;
   }
   track.innerHTML = sigs.slice(0, 8).map(sg => {

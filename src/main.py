@@ -36,6 +36,7 @@ from .analysis.tv_signal import build_tv_signal
 from .analysis.chart_analyzer import ChartRead, analyze as analyze_chart
 from .analysis.cooldown import CooldownTracker, build_reason
 from .analysis.day_ranker import rank_symbol, build_summary, Ranked
+from .analysis.reversal_detector import detect_reversal
 from .config import Config, effective_live, load_config
 from .dashboard.server import start_dashboard
 from .dashboard.state import BrokerStatus, DashboardState, SymbolCard
@@ -291,7 +292,13 @@ class Engine:
                     series = self.feed.intraday_series(symbol)
                 except Exception as e:
                     logger.debug(f"{symbol}: intraday fetch failed: {e!r}")
-            self._publish_card(symbol, snap.price, read, series=series)
+            # Live-Reversal-Analyse — sagt dem Nutzer wann/warum drehen
+            try:
+                reversal = detect_reversal(snap, mtf, cfg)
+            except Exception as e:
+                logger.debug(f"{symbol}: reversal detection failed: {e!r}")
+                reversal = None
+            self._publish_card(symbol, snap.price, read, series=series, reversal=reversal)
             # Always rank (even when signal is None) so the dashboard
             # can display "why this symbol didn't make the cut today".
             ranked = rank_symbol(
@@ -452,6 +459,7 @@ class Engine:
         price: float,
         read: ChartRead,
         series: list[list[float]] | None = None,
+        reversal=None,
     ) -> None:
         series = series or []
         day_change_pct: float | None = None
@@ -474,6 +482,11 @@ class Engine:
             intraday=series,
             day_change_pct=day_change_pct,
         )
+        if reversal is not None:
+            card.reversal_direction = reversal.expected_direction
+            card.reversal_score = float(reversal.score)
+            card.reversal_note = reversal.note
+            card.suggested_order = dict(reversal.suggested_order)
         self.state.upsert_symbol(card)
 
     def _publish_account(self, equity: float) -> None:
