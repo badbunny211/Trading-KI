@@ -49,6 +49,57 @@ except Exception as e:  # ImportError / any upstream failure
     _TV_AVAILABLE = False
     _TV_IMPORT_ERROR = e
 
+# Direct tradingview-ta path — a fallback when the MCP wrapper's screener
+# mapping drops Gold and FX symbols into the crypto scanner and gets nothing
+# back. The MCP wrapper is a nice-to-have; tradingview-ta is what actually
+# talks to TradingView.
+try:  # optional
+    from tradingview_ta import TA_Handler as _TA_Handler  # type: ignore
+    from tradingview_ta import Interval as _TA_Interval  # type: ignore
+    _TA_AVAILABLE = True
+except Exception:  # pragma: no cover
+    _TA_Handler = None  # type: ignore
+    _TA_Interval = None  # type: ignore
+    _TA_AVAILABLE = False
+
+_TA_INTERVAL_MAP = {
+    "1m":  "INTERVAL_1_MINUTE",
+    "5m":  "INTERVAL_5_MINUTES",
+    "15m": "INTERVAL_15_MINUTES",
+    "30m": "INTERVAL_30_MINUTES",
+    "1h":  "INTERVAL_1_HOUR",
+    "2h":  "INTERVAL_2_HOURS",
+    "4h":  "INTERVAL_4_HOURS",
+    "1D":  "INTERVAL_1_DAY",
+    "1W":  "INTERVAL_1_WEEK",
+    "1M":  "INTERVAL_1_MONTH",
+}
+
+
+def _screener_for(symbol: str, exchange: str) -> str:
+    """Pick the right TradingView screener for (symbol, exchange).
+
+    TradingView's scanner is partitioned:
+      * ``crypto`` for tokens on Binance / Coinbase / etc.
+      * ``forex``  for 6-letter FX pairs (EURUSD, GBPUSD, …)
+      * ``cfd``    for metals & CFDs (XAUUSD, XAGUSD, WTIUSD, indices)
+
+    The MCP wrapper drops everything unknown into ``crypto`` — that's why
+    XAUUSD@OANDA silently returns empty. Getting this right per-symbol
+    is what unlocks real Gold + FX data.
+    """
+    e = exchange.upper()
+    s = symbol.upper()
+    if e in ("BINANCE", "BINANCEUS", "COINBASE", "KRAKEN", "BITSTAMP",
+             "BITFINEX", "OKX", "BYBIT") or s.endswith("USDT") or s.endswith("USDC"):
+        return "crypto"
+    if s.startswith("XAU") or s.startswith("XAG") or s.startswith("XPT") or s.startswith("XPD"):
+        return "cfd"
+    # Standard 6-letter FX pair — EURUSD, GBPJPY, etc.
+    if len(s) == 6 and s.isalpha():
+        return "forex"
+    return "cfd"
+
 
 # ---------------------------------------------------------------------------
 # Timeframe map — Trading-KI uses MT5-style tokens (H4/M15). Translate to
@@ -146,7 +197,14 @@ class TradingViewFeed:
 
     # ---- public API used by the engine ------------------------------------
     def snapshot(self, symbol: str, timeframe: str) -> TVSnapshot:
-        """Return one entry-timeframe read from TradingView."""
+        """Return one entry-timeframe read from TradingView.
+
+        Order of attempts:
+          1. tradingview-mcp wrapper (rich indicators, MTF context)
+          2. tradingview-ta direct (works when the wrapper's screener map is
+             wrong — critical for Gold / FX)
+          3. deterministic mock so paper trading keeps working offline
+        """
         exchange = self.exchange_for(symbol)
         tv_tf = tf_to_tv(timeframe)
         if _TV_AVAILABLE and _tv_analyze_coin is not None:
@@ -154,9 +212,14 @@ class TradingViewFeed:
                 raw = _tv_analyze_coin(symbol, exchange, tv_tf)  # type: ignore[misc]
                 if isinstance(raw, dict) and "error" not in raw:
                     return _snapshot_from_tv(symbol, exchange, tv_tf, raw)
-                logger.debug(f"{symbol}: TV upstream error, falling back — {raw}")
+                logger.debug(f"{symbol}: MCP wrapper returned {raw!r}, trying tradingview-ta direct")
             except Exception as e:  # pragma: no cover — network
-                logger.warning(f"{symbol}: TV analyze_coin failed: {e!r}")
+                logger.warning(f"{symbol}: MCP wrapper failed: {e!r}")
+        # Fallback: tradingview-ta direct with the correct screener.
+        if _TA_AVAILABLE:
+            snap = _snapshot_via_ta(symbol, exchange, tv_tf)
+            if snap is not None:
+                return snap
         return _mock_snapshot(symbol, exchange, tv_tf)
 
     def multi_timeframe(self, symbol: str) -> TVMultiTimeframe:
@@ -323,6 +386,108 @@ def _yahoo_symbol(symbol: str) -> str:
     if len(symbol) == 6 and symbol.isalpha():
         return f"{symbol}=X"
     return symbol
+
+
+# ---------------------------------------------------------------------------
+# Direct tradingview-ta adapter — the real workhorse when the MCP wrapper's
+# screener mapping is wrong (Gold, FX, Silver).
+# ---------------------------------------------------------------------------
+def _snapshot_via_ta(symbol: str, exchange: str, timeframe: str) -> TVSnapshot | None:
+    """Fetch a snapshot via tradingview-ta directly. Returns None on failure."""
+    if not _TA_AVAILABLE:
+        return None
+    tv_interval_name = _TA_INTERVAL_MAP.get(timeframe, "INTERVAL_1_HOUR")
+    interval = getattr(_TA_Interval, tv_interval_name)
+    screener = _screener_for(symbol, exchange)
+    try:
+        handler = _TA_Handler(symbol=symbol, screener=screener,
+                              exchange=exchange, interval=interval)
+        analysis = handler.get_analysis()
+    except Exception as e:
+        logger.debug(f"{symbol}@{exchange}/{screener}: tradingview-ta failed: {e!r}")
+        return None
+
+    ind_raw = analysis.indicators or {}
+    close = float(ind_raw.get("close") or 0.0)
+    open_ = float(ind_raw.get("open") or close)
+    high = float(ind_raw.get("high") or close)
+    low = float(ind_raw.get("low") or close)
+    volume = ind_raw.get("volume")
+
+    rsi = ind_raw.get("RSI")
+    ema20 = ind_raw.get("EMA20"); ema50 = ind_raw.get("EMA50")
+    ema200 = ind_raw.get("EMA200"); ema9 = ind_raw.get("EMA9")
+    macd_line = ind_raw.get("MACD.macd")
+    macd_sig = ind_raw.get("MACD.signal")
+    macd_hist = None
+    macd_cross = ""
+    if macd_line is not None and macd_sig is not None:
+        macd_hist = float(macd_line) - float(macd_sig)
+        macd_cross = "Bullish" if macd_hist > 0 else "Bearish"
+    adx = ind_raw.get("ADX")
+    plus_di = ind_raw.get("ADX+DI")
+    minus_di = ind_raw.get("ADX-DI")
+    bb_upper = ind_raw.get("BB.upper")
+    bb_lower = ind_raw.get("BB.lower")
+    bb_width = None
+    if bb_upper and bb_lower and close:
+        bb_width = (float(bb_upper) - float(bb_lower)) / float(close)
+    piv_s1 = ind_raw.get("Pivot.M.Classic.S1")
+    piv_r1 = ind_raw.get("Pivot.M.Classic.R1")
+    atr = ind_raw.get("ATR") or (close * 0.005)
+
+    reco = (analysis.summary or {}).get("RECOMMENDATION", "")
+    mv_reco = (analysis.moving_averages or {}).get("RECOMMENDATION", "")
+    osc_reco = (analysis.oscillators or {}).get("RECOMMENDATION", "")
+
+    body = close - open_
+    if body > 0:
+        candle_type = "Bullish"
+    elif body < 0:
+        candle_type = "Bearish"
+    else:
+        candle_type = "Doji"
+    rng = max(high - low, 1e-9)
+    body_ratio = abs(body) / rng
+    trend = "Bullish" if reco.startswith("BUY") or reco.startswith("STRONG_BUY") else \
+            "Bearish" if reco.startswith("SELL") or reco.startswith("STRONG_SELL") else "Neutral"
+
+    indicators = {
+        "rsi": {"value": rsi} if rsi is not None else {},
+        "atr": {"value": float(atr)} if atr else {},
+        "ema": {k: v for k, v in
+                (("ema9", ema9), ("ema20", ema20), ("ema50", ema50), ("ema200", ema200))
+                if v is not None},
+        "macd": {"macd_line": macd_line, "signal_line": macd_sig,
+                 "histogram": macd_hist, "crossover": macd_cross}
+                if macd_line is not None else {},
+        "adx": {"value": adx, "plus_di": plus_di, "minus_di": minus_di,
+                "trend_strength": "Strong Trend" if (adx or 0) >= 25 else "Moderate"}
+                if adx is not None else {},
+        "bollinger_bands": {"upper": bb_upper, "lower": bb_lower,
+                            "width": bb_width, "position": ""}
+                            if bb_upper and bb_lower else {},
+        "support_resistance": {"nearest_support": piv_s1, "nearest_resistance": piv_r1}
+                              if piv_s1 and piv_r1 else {},
+    }
+    return TVSnapshot(
+        symbol=symbol, exchange=exchange, timeframe=timeframe,
+        price=close, open=open_, high=high, low=low, volume=volume,
+        indicators=indicators,
+        market_structure={
+            "trend": trend,
+            "trend_strength": "Strong" if "STRONG" in reco else "Moderate",
+            "candle": {"type": candle_type, "body_ratio": body_ratio,
+                       "strength": "Strong" if body_ratio >= 0.6 else "Moderate"},
+        },
+        tv_recommendation={
+            "overall_signal": reco.replace("_", " ").title() if reco else "",
+            "ma_signal": mv_reco.replace("_", " ").title() if mv_reco else "",
+            "oscillators_signal": osc_reco.replace("_", " ").title() if osc_reco else "",
+        },
+        raw={"source": "tradingview-ta", "screener": screener,
+             "summary": analysis.summary},
+    )
 
 
 # ---------------------------------------------------------------------------
