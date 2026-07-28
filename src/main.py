@@ -96,6 +96,7 @@ class Engine:
         if self.cfg.raw.get("dashboard", {}).get("enabled", True):
             self._http = start_dashboard(self.state, self.cfg)
             self.state.log_event("startup", "dashboard listening")
+            self._maybe_open_browser()
         else:
             self._http = None
 
@@ -120,6 +121,29 @@ class Engine:
             stop.wait()
         finally:
             self._shutdown(sched)
+
+    def _maybe_open_browser(self) -> None:
+        """Open the dashboard in the default browser if configured.
+
+        Off by default so headless / server deployments don't crash trying
+        to launch a browser. Turn on with ``dashboard.auto_open: true``.
+        """
+        dcfg = self.cfg.raw.get("dashboard") or {}
+        if not dcfg.get("auto_open", False):
+            return
+        host = dcfg.get("host", "127.0.0.1")
+        port = int(dcfg.get("port", 8080))
+        # Localhost is friendlier in the URL bar than 0.0.0.0.
+        display_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+        url = f"http://{display_host}:{port}/"
+        import webbrowser
+        try:
+            if webbrowser.open(url, new=2):
+                logger.info(f"dashboard opened in browser: {url}")
+            else:
+                logger.info(f"dashboard ready: open {url} in a browser")
+        except Exception as e:
+            logger.debug(f"webbrowser.open failed: {e!r} — open {url} manually")
 
     def _shutdown(self, sched) -> None:
         logger.info("shutting down…")

@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 import smtplib
 import ssl
+from concurrent.futures import ThreadPoolExecutor
 from email.message import EmailMessage
 from typing import Any
 
@@ -26,6 +27,12 @@ from loguru import logger
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 from ..analysis.signal import Signal
+
+
+# Shared background sender — one thread is enough (SMTP is IO-bound and rare).
+# A blocking SMTP call must never freeze the trading tick loop; queueing the
+# work here decouples delivery latency from the poller.
+_SEND_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tk-mail")
 
 
 class EmailNotifier:
@@ -107,6 +114,9 @@ class EmailNotifier:
         if not self.enabled:
             logger.debug(f"(email disabled) would send [{kind}] {subject}")
             return
+        _SEND_POOL.submit(self._deliver, subject, body, kind)
+
+    def _deliver(self, subject: str, body: str, kind: str) -> None:
         try:
             self._send_smtp(subject, body)
             logger.info(f"email: sent [{kind}] {subject}")

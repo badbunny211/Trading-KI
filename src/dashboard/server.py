@@ -196,7 +196,7 @@ button.warn { background:var(--panel-alt); }
   </div>
 </div>
 
-<div class="footer">Trading-KI · TradingView-MCP · 1H Chart-Analyzer · Dashboard-Refresh: REFRESH_SECs · Wenden werden per E-Mail gepusht.</div>
+<div class="footer">Trading-KI · TradingView-MCP · 1H Chart-Analyzer · Refresh alle <span id="refresh-secs">REFRESH_PLACEHOLDER</span> s · Wenden werden per E-Mail gepusht.</div>
 
 <script>
 const REFRESH_SEC = REFRESH_PLACEHOLDER;
@@ -229,7 +229,7 @@ async function fetchState() {
   auto.className = "num " + (s.auto_trading_on ? "up" : "warn");
   document.getElementById("live_note").textContent =
     (s.trading_mode === "live" && s.live_execution_confirmed && s.auto_trading_on)
-      ? "REAL orders are being sent." : "Signals-only unless all 4 keys are on.";
+      ? "ECHTE Orders werden gesendet." : "Nur Signale – alle 4 Schlüssel müssen an sein.";
 
   const btnAuto = document.getElementById("btn-auto");
   btnAuto.className = s.auto_trading_on ? "on" : "";

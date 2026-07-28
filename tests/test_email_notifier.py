@@ -6,7 +6,13 @@ import pytest
 
 from src.analysis.reversal_detector import ReversalRead
 from src.analysis.signal import Signal
+from src.notify import email as email_mod
 from src.notify.email import EmailNotifier
+
+
+def _flush_pool():
+    """Block until the background sender has processed queued work."""
+    email_mod._SEND_POOL.submit(lambda: None).result(timeout=5)
 
 
 def _cfg():
@@ -51,6 +57,7 @@ def test_reversal_sends_ssl_when_port_is_465(monkeypatch):
             reasons=["Docht bei 2000.0"],
             price=2001.5, invalidation=1999.9, target=2010.0,
         ))
+        _flush_pool()
     smtp_ssl.assert_called_once()
     server.login.assert_called_once_with("user@example.com", "secret")
     server.send_message.assert_called_once()
@@ -64,6 +71,7 @@ def test_reversal_uses_starttls_when_port_is_587(monkeypatch):
         n = EmailNotifier(_cfg())
         n.reversal(ReversalRead(symbol="EURUSD", direction="bearish",
                                 confidence=0.65, patterns=["Bearish Engulfing"]))
+        _flush_pool()
     smtp.assert_called_once()
     server.starttls.assert_called_once()
     server.send_message.assert_called_once()
@@ -91,6 +99,7 @@ def test_signal_body_contains_key_numbers(monkeypatch):
             detectors=["tv_trend"],
         )
         n.signal(s)
+        _flush_pool()
     assert "XAUUSD" in sent["subject"]
     assert "LONG" in sent["subject"]
     assert "2000" in sent["body"]
