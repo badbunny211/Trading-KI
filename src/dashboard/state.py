@@ -90,6 +90,9 @@ class Snapshot:
     data_source: str = "mock"
     data_source_live: bool = False
     data_last_fetch_ok: bool = False
+    # Nutzer-Eingabe: sein wirkliches Gesamtkapital in USD
+    user_capital: float | None = None       # None = nutze Broker-Equity
+    max_risk_pct: float = 1.0               # Ziel: 1 % pro Trade (Cap 2 %)
 
 
 class DashboardState:
@@ -189,6 +192,23 @@ class DashboardState:
             self._snap.data_source_live = source in ("tradingview_mcp", "tradingview_ta")
             self._snap.data_last_fetch_ok = bool(fetch_ok)
 
+    def set_user_capital(self, amount: float | None, risk_pct: float | None = None) -> None:
+        with self._lock:
+            if amount is not None:
+                self._snap.user_capital = max(0.0, float(amount)) or None
+            if risk_pct is not None:
+                self._snap.max_risk_pct = max(0.1, min(2.0, float(risk_pct)))
+
+    @property
+    def user_capital(self) -> float | None:
+        with self._lock:
+            return self._snap.user_capital
+
+    @property
+    def user_risk_pct(self) -> float:
+        with self._lock:
+            return self._snap.max_risk_pct
+
     def log_event(self, kind: str, message: str) -> None:
         with self._lock:
             self._events.append({"time": _now(), "kind": kind, "message": message})
@@ -232,6 +252,8 @@ class DashboardState:
                     "live": self._snap.data_source_live,
                     "last_fetch_ok": self._snap.data_last_fetch_ok,
                 },
+                "user_capital": self._snap.user_capital,
+                "max_risk_pct": self._snap.max_risk_pct,
             }
 
     # ---- control-plane ----------------------------------------------------

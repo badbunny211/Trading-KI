@@ -105,6 +105,19 @@ button:focus-visible { outline:2px solid var(--signal); outline-offset:2px; }
 @media (max-width: 980px) { .hero { grid-template-columns:1fr; } }
 
 /* ── KPIs ─────────────────────────────────────────────────────── */
+.capital-strip { display:grid; grid-template-columns:2fr 1fr; gap:1px; background:var(--border); border-bottom:1px solid var(--border); }
+.capital-strip > .cap-block { background:var(--panel); padding:14px 22px; display:flex; flex-direction:column; gap:6px; }
+.cap-block .lbl { font-size:10.5px; letter-spacing:0.14em; text-transform:uppercase; color:var(--muted); font-weight:500; }
+.cap-block .input-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.cap-block input, .cap-block select { font:inherit; font-family:var(--mono); font-size:16px; padding:8px 10px; border:1px solid var(--border); background:var(--raised); color:var(--fg); border-radius:3px; min-width:140px; }
+.cap-block input:focus, .cap-block select:focus { outline:2px solid var(--signal); outline-offset:1px; }
+.cap-block .cap-hint { font-size:11px; color:var(--dim); font-family:var(--mono); }
+.cap-summary { justify-content:center; gap:8px; }
+.cap-summary > div { display:flex; justify-content:space-between; align-items:baseline; }
+.cap-summary .cap-k { font-size:10.5px; letter-spacing:0.14em; text-transform:uppercase; color:var(--muted); }
+.cap-summary .cap-v { font-family:var(--mono); font-size:18px; font-weight:500; color:var(--signal); }
+@media (max-width: 900px) { .capital-strip { grid-template-columns:1fr; } }
+
 .kpis { display:grid; grid-template-columns:1.2fr 1fr 1fr 0.9fr 0.9fr 1.1fr; border-bottom:1px solid var(--border); background:var(--panel); }
 .kpi { padding:14px 18px; border-right:1px solid var(--border); }
 .kpi:last-child { border-right:none; }
@@ -343,6 +356,28 @@ button:focus-visible { outline:2px solid var(--signal); outline-offset:2px; }
     </div>
     <div class="sub" id="push-last">–</div>
     <div class="sub" id="push-count">–</div>
+  </div>
+</section>
+
+<!-- ── Kapital-Panel (nutzerdefiniert) ─────────────────────────── -->
+<section class="capital-strip">
+  <div class="cap-block">
+    <label class="lbl">Dein Gesamtkapital · USD</label>
+    <div class="input-row">
+      <input type="number" id="cap-amount" min="100" step="100" placeholder="10 000" />
+      <select id="cap-risk">
+        <option value="0.5">0.5 % Risiko</option>
+        <option value="1" selected>1.0 % Risiko</option>
+        <option value="1.5">1.5 % Risiko</option>
+        <option value="2">2.0 % Risiko (max)</option>
+      </select>
+      <button id="cap-save">Speichern</button>
+    </div>
+    <div class="cap-hint" id="cap-hint">Ohne Eingabe wird das Broker-Equity verwendet.</div>
+  </div>
+  <div class="cap-block cap-summary">
+    <div><span class="cap-k">Max Verlust pro Trade</span><span class="cap-v" id="cap-max-loss">–</span></div>
+    <div><span class="cap-k">Aktive Basis</span><span class="cap-v" id="cap-basis">Broker-Equity</span></div>
   </div>
 </section>
 
@@ -754,6 +789,7 @@ async function fetchState() {
       ? "ECHTE Orders werden gesendet" : "signals only";
     document.getElementById("switch-auto").dataset.on = s.auto_trading_on ? "true" : "false";
 
+    renderCapital(s);
     renderHero(s);
     renderSymbols(s);
     renderFeeds(s);
@@ -863,6 +899,33 @@ document.getElementById("btn-emergency").addEventListener("click", async () => {
 document.getElementById("btn-test-push").addEventListener("click", async () => { await fetch("/api/notify/test", {method:"POST"}); setTimeout(fetchState, 400); });
 document.getElementById("btn-mt5-ping").addEventListener("click", async () => { await fetch("/api/mt5/ping", {method:"POST"}); setTimeout(fetchState, 400); });
 
+// Kapital-Eingabe
+document.getElementById("cap-save").addEventListener("click", async () => {
+  const amount = parseFloat(document.getElementById("cap-amount").value || "0");
+  const risk = parseFloat(document.getElementById("cap-risk").value || "1");
+  if (!amount || amount < 100) { alert("Bitte gib ein Kapital ≥ 100 USD ein."); return; }
+  await fetch("/api/capital", {method:"POST", body: JSON.stringify({capital: amount, risk_pct: risk})});
+  setTimeout(fetchState, 400);
+});
+
+function renderCapital(s) {
+  const cap = s.user_capital;
+  const risk = s.max_risk_pct || 1.0;
+  const amtInput = document.getElementById("cap-amount");
+  const riskSel = document.getElementById("cap-risk");
+  if (cap && !amtInput.value) amtInput.value = cap;
+  if (risk && riskSel.value != String(risk)) riskSel.value = String(risk);
+  const basis = cap ? cap : s.equity;
+  const maxLoss = basis * risk / 100.0;
+  document.getElementById("cap-max-loss").textContent = fmt(maxLoss, 2) + " USD";
+  document.getElementById("cap-basis").textContent = cap
+    ? `Dein Kapital ${fmt(cap, 0)} USD`
+    : `Broker-Equity ${fmt(s.equity, 2)} USD`;
+  document.getElementById("cap-hint").textContent = cap
+    ? `Position-Sizer nutzt ${fmt(cap, 0)} USD als Basis (${risk} % pro Trade)`
+    : `Ohne Eingabe wird das Broker-Equity verwendet (aktuell ${fmt(s.equity, 2)} USD).`;
+}
+
 fetchState();
 setInterval(fetchState, REFRESH_SEC * 1000);
 </script>
@@ -919,6 +982,20 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path == "/api/mt5/ping":
             self.state.request_mt5_ping()
             self._respond(200, b"{}", "application/json"); return
+        if self.path == "/api/capital":
+            cap = payload.get("capital")
+            risk = payload.get("risk_pct")
+            self.state.set_user_capital(
+                float(cap) if cap is not None else None,
+                float(risk) if risk is not None else None,
+            )
+            self.state.log_event("dashboard",
+                f"Kapital {cap} USD @ Risiko {risk}% gesetzt")
+            self._respond(200, json.dumps({
+                "capital": self.state.user_capital,
+                "risk_pct": self.state.user_risk_pct,
+            }).encode(), "application/json")
+            return
         self._respond(404, b"not found", "text/plain")
 
     def _respond(self, code: int, body: bytes, ctype: str) -> None:

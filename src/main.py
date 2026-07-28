@@ -369,11 +369,14 @@ class Engine:
                 self.notifier.guard(f"{symbol}: {gate.reason}")
             return ranked
 
-        # 5. size
+        # 5. size — respekt user-eingegebenes Kapital + Risiko-Prozent
+        user_cap = self.state.user_capital
+        effective_equity = user_cap if user_cap else self.broker.account_equity()  # type: ignore[attr-defined]
+        effective_risk_pct = self.state.user_risk_pct or float(cfg.risk["risk_per_trade_pct"])
         lots = calc_lot_size(
-            account_equity=self.broker.account_equity(),  # type: ignore[attr-defined]
+            account_equity=effective_equity,
             account_currency=self.broker.account_currency(),  # type: ignore[attr-defined]
-            risk_pct=float(cfg.risk["risk_per_trade_pct"]),
+            risk_pct=effective_risk_pct,
             stop_distance_price=abs(signal.entry - signal.stop_loss),
             info=info,
         )
@@ -386,7 +389,7 @@ class Engine:
             symbol=signal.symbol, direction=signal.direction,
             entry=signal.entry, stop_loss=signal.stop_loss,
             take_profit=signal.take_profit, lots=lots,
-            account_equity=self.broker.account_equity(),  # type: ignore[attr-defined]
+            account_equity=effective_equity,
             info=info, cfg=cfg,
         )
         if not val.ok:
