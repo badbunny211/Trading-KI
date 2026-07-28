@@ -58,7 +58,7 @@ def _mtf_bull():
 
 
 def test_bullish_confluence_produces_long_signal():
-    sig, read = build_tv_signal("BTCUSDT", _bullish_snap(), _mtf_bull(), _cfg())
+    sig, read, _rev = build_tv_signal("BTCUSDT", _bullish_snap(), _mtf_bull(), _cfg())
     assert sig is not None
     assert sig.direction == "long"
     assert sig.entry > 0 and sig.stop_loss < sig.entry < sig.take_profit
@@ -67,14 +67,14 @@ def test_bullish_confluence_produces_long_signal():
 
 
 def test_min_confluence_gate_blocks_below_threshold():
-    sig, _ = build_tv_signal("BTCUSDT", _bullish_snap(), _mtf_bull(),
-                             _cfg(min_conf=99))
+    sig, _r, _rev = build_tv_signal("BTCUSDT", _bullish_snap(), _mtf_bull(),
+                                    _cfg(min_conf=99))
     assert sig is None
 
 
 def test_bearish_news_veto():
-    sig, read = build_tv_signal("BTCUSDT", _bullish_snap(), _mtf_bull(),
-                                _cfg(), news_sentiment=-0.9)
+    sig, read, _rev = build_tv_signal("BTCUSDT", _bullish_snap(), _mtf_bull(),
+                                      _cfg(), news_sentiment=-0.9)
     assert sig is None
     assert any("news veto" in w for w in read.warnings)
 
@@ -82,5 +82,5 @@ def test_bearish_news_veto():
 def test_low_rr_gate():
     # Force a low R:R by lowering tp multiplier well below 1.5
     cfg = _cfg(min_rr=5.0)
-    sig, _ = build_tv_signal("BTCUSDT", _bullish_snap(), _mtf_bull(), cfg)
+    sig, _r, _rev = build_tv_signal("BTCUSDT", _bullish_snap(), _mtf_bull(), cfg)
     assert sig is None

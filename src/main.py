@@ -34,13 +34,15 @@ from loguru import logger
 from .analysis.signal import build_signal
 from .analysis.tv_signal import build_tv_signal
 from .analysis.chart_analyzer import ChartRead
+from .analysis.reversal_detector import ReversalRead
+from .chat_context import load as load_chat_context, format_summary as format_chat_summary
 from .config import Config, effective_live, load_config
 from .dashboard.server import start_dashboard
 from .dashboard.state import DashboardState, SymbolCard
 from .data.news_feed import NewsFeed
 from .data.tradingview_feed import TradingViewFeed, build_feed as build_tv_feed
 from .execution.paper import PaperBroker
-from .notify.pushover import Notifier
+from .notify import build_notifier
 from .patterns_engine.user_patterns import load_patterns
 from .risk import guards as G
 from .risk.position_sizer import calc_lot_size
@@ -51,9 +53,11 @@ class Engine:
         self.cfg = cfg
         self.feed = build_tv_feed(cfg)
         self.news = NewsFeed(cfg)
-        self.notifier = Notifier(cfg)
+        self.notifier = build_notifier(cfg)
         self.user_patterns = load_patterns(cfg.root / "patterns")
         self.state = DashboardState()
+        # Deduplicate reversal alerts — one push per symbol+direction until it flips.
+        self._last_reversal_key: dict[str, str] = {}
 
         self.live = effective_live(cfg)
         if self.live:
@@ -230,14 +234,15 @@ class Engine:
             except Exception as e:
                 logger.debug(f"{symbol}: sentiment failed: {e}")
 
-        # 3. signal + chart read
+        # 3. signal + chart read + reversal
         if use_tv:
-            signal, read = build_tv_signal(
+            signal, read, reversal = build_tv_signal(
                 symbol=symbol, snapshot=snap, mtf=mtf, cfg=cfg,
                 user_patterns=self.user_patterns, news_sentiment=sentiment,
                 macro=self._macro,
             )
-            self._publish_card(symbol, snap.price, read)
+            self._publish_card(symbol, snap.price, read, reversal)
+            self._maybe_alert_reversal(symbol, reversal)
         else:
             signal = build_signal(
                 symbol=symbol,
@@ -245,6 +250,7 @@ class Engine:
                 user_patterns=self.user_patterns, news_sentiment=sentiment,
             )
             read = None
+            reversal = None
 
         if signal is None:
             return
@@ -312,7 +318,8 @@ class Engine:
                     self.notifier.trade_opened(signal, lots)
 
     # ---- dashboard publishing --------------------------------------------
-    def _publish_card(self, symbol: str, price: float, read: ChartRead) -> None:
+    def _publish_card(self, symbol: str, price: float, read: ChartRead,
+                       reversal: ReversalRead | None) -> None:
         card = SymbolCard(
             symbol=symbol,
             price=price,
@@ -327,8 +334,39 @@ class Engine:
             macro_note=read.macro_note,
             warnings=list(read.warnings),
             reasons=list(read.reasons),
+            reversal_direction=reversal.direction if reversal else "",
+            reversal_confidence=reversal.confidence if reversal else 0.0,
+            reversal_patterns=list(reversal.patterns) if reversal else [],
         )
         self.state.upsert_symbol(card)
+
+    def _maybe_alert_reversal(self, symbol: str, reversal: ReversalRead | None) -> None:
+        """Send an email alert when a fresh reversal crosses the threshold.
+
+        A dedupe key of ``<direction>:<top-pattern>`` prevents flooding the
+        inbox — we only alert again when the pattern *changes*.
+        """
+        if reversal is None or not reversal.direction:
+            self._last_reversal_key.pop(symbol, None)
+            return
+        threshold = float(self.cfg.notifications.get("reversal_min_confidence", 0.55))
+        if reversal.confidence < threshold:
+            return
+        if not self.cfg.notifications.get("send_reversals", True):
+            return
+        top = reversal.patterns[0] if reversal.patterns else "reversal"
+        key = f"{reversal.direction}:{top}"
+        if self._last_reversal_key.get(symbol) == key:
+            return
+        self._last_reversal_key[symbol] = key
+        try:
+            self.notifier.reversal(reversal)
+        except Exception as e:
+            logger.warning(f"{symbol}: reversal email failed: {e!r}")
+        self.state.log_event(
+            "reversal",
+            f"{symbol} {reversal.direction} {int(reversal.confidence * 100)}% — {top}",
+        )
 
     def _publish_account(self, equity: float) -> None:
         self.state.update_account(
@@ -361,6 +399,9 @@ def main() -> None:
     logger.info(f"Trading-KI starting. mode={cfg.trading_mode} "
                 f"live_confirmed={cfg.live_execution_confirmed} "
                 f"source={(cfg.raw.get('data') or {}).get('source','tradingview_mcp')}")
+    chat_ctx = load_chat_context(cfg.root)
+    for line in format_chat_summary(chat_ctx).splitlines():
+        logger.info(line)
     Engine(cfg).start()
 
 

@@ -19,22 +19,29 @@ Live-Türen liegen im Browser-Dashboard.
 
 ## Highlights
 
-- **24/7 via TradingView MCP** — Crypto (BTC/ETH/SOL/BNB/XRP) läuft rund
-  um die Uhr; FX/Metalle wie gehabt.
-- **Chart-Regime-Erkennung** — Range / Trend / Against-the-Grain aus dem
-  Referenz-Schema, jeder Regime bringt sein eigenes Entry-, SL- und
-  TP-Rezept.
-- **Multi-Timeframe-Alignment** — Weekly → Daily → 4H → 1H → 15m,
+- **Chart-Analyzer für Gold + Major FX** — Fokus auf XAUUSD, EURUSD, GBPUSD,
+  USDJPY, AUDUSD, USDCAD im 1-Stunden-Chart.
+- **Wende-Radar** — dedizierter Reversal-Detektor mit 9 gewichteten Mustern:
+  klassisch (Engulfing, Pin Bar, RSI/MACD/BB-Extreme), Price Action (Doji
+  am S/R) und Smart-Money-Concepts (Liquidity Sweep, CHoCH, MTF-Konflikt).
+  Ausgabe ist immer Richtung + 0..1-Vertrauen + konkrete Muster-Liste.
+- **E-Mail-Push bei Wenden** — sobald ein Reversal die Konfidenz-Schwelle
+  reißt, geht sofort eine SMTP-Mail raus (dedup per Symbol+Muster, um
+  Inbox-Flooding zu vermeiden).
+- **Weiß-Schwarz-Dashboard** auf http://127.0.0.1:8080/ — strikte
+  Zweifarb-Palette, oben ein Wende-Radar-Panel, unten die vollständige
+  Chart-Read-Tabelle.
+- **Chart-Regime-Erkennung** — Range / Trend / Against-the-Grain, jedes
+  Regime bringt sein eigenes Entry-, SL- und TP-Rezept.
+- **Multi-Timeframe-Alignment** — Weekly → Daily → 4H → 1H,
   Signal feuert nur, wenn die höheren Timeframes zustimmen.
-- **Confluence-Detektoren** — TV-Marktstruktur, RSI+MACD, TV-Recommendation,
-  MTF-Alignment, Chart-Regime, und Deine eigenen `patterns/*.json`.
+- **Confluence-Detektoren** — Marktstruktur, RSI+MACD, TV-Recommendation,
+  MTF-Alignment, Chart-Regime, Reversal, plus deine `patterns/*.json`.
 - **Harte Risk-Guards** — Tages-/Wochen-Loss-Limit, Max-Positionen,
   Spread-Cap (in Pips und %), News-Blackout. Auslösen → Kill-Switch.
-- **BTC-Macro-Kontext** — vor jedem Alt-Setup steht der aktuelle
-  Bitcoin-Puls (Dominanz, 24h-Change, Assessment).
-- **Browser-Dashboard** auf http://127.0.0.1:8080/ — Live-Equity,
-  Positionen, Signal-Feed, Kill-Switch-Steuerung und der scharfe
-  Auto-Trading-Schalter.
+- **Chat-Log in Git** — jede Design-Session als Markdown unter
+  `chat_log/`; `src/chat_context.py` lädt sie beim Start, damit neue
+  Claude-Sessions den Kontext übernehmen.
 - **Vier-Türen-Prinzip für Live** — nichts wird real ausgeführt,
   bis alle vier Türen bewusst offen sind.
 
@@ -73,12 +80,17 @@ cp .env.example .env
 
 Benötigt:
 
-- **Pushover**: Account anlegen auf https://pushover.net, App laden,
-  eine neue *Application* erstellen → `PUSHOVER_TOKEN` + `PUSHOVER_USER`.
+- **E-Mail (SMTP)**: für Gmail App-Passwort anlegen
+  (https://myaccount.google.com/apppasswords) → `EMAIL_SMTP_HOST`,
+  `EMAIL_SMTP_PORT`, `EMAIL_SMTP_USER`, `EMAIL_SMTP_PASSWORD`, `EMAIL_TO`.
+  Port 465 = SSL (empfohlen), 587 = STARTTLS.
+- **Pushover** (optional, alternativer Kanal): Account auf
+  https://pushover.net, `PUSHOVER_TOKEN` + `PUSHOVER_USER`. Aktivieren
+  mit `notifications.channel: pushover` in `config.yaml`.
 - **MT5** (nur für echtes Auto-Trading FX/Metalle): Login, Passwort,
   Server-Name vom Broker. Fang mit einem **Demo-Konto** an.
 - Optional: `NEWSAPI_KEY` (kostenlos auf newsapi.org),
-  `MARKETAUX_API_TOKEN` (für Crypto-News via TV-MCP).
+  `MARKETAUX_API_TOKEN` (für Krypto-News via TV-MCP).
 
 ### 3. Konfiguration prüfen
 

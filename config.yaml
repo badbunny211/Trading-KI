@@ -42,26 +42,25 @@ data:
     USDJPY:  OANDA
 
 # ---- Instruments to monitor -----------------------------------
-# 24/7 focus: crypto majors first (they trade non-stop), FX / metals
-# still supported for weekday sessions.
+# Chart-Analyzer focus: Gold + Major Forex pairs, 1H entry.
 symbols:
-  - BTCUSDT
-  - ETHUSDT
-  - SOLUSDT
-  - BNBUSDT
-  - XRPUSDT
   - XAUUSD        # Gold
   - EURUSD
+  - GBPUSD
+  - USDJPY
+  - AUDUSD
+  - USDCAD
 
 # Which timeframes to analyze. Signals fire only when the higher
 # timeframe (trend) and lower timeframe (entry) agree.
+# 1H entry per user request; 4H stays as trend anchor.
 timeframes:
   trend: 4h       # 4H defines direction
-  entry: 15m      # 15m defines the trigger
+  entry: 1h       # 1H is the analysis + trigger frame
 
 # ---- Scheduler ------------------------------------------------
 schedule:
-  poll_interval_seconds: 300        # 5 minutes (matches 15m candle cadence)
+  poll_interval_seconds: 900        # 15 minutes — 4 polls per 1H bar
   news_refresh_minutes: 30
   macro_refresh_minutes: 15         # BTC dominance / market snapshot
   economic_calendar_lookahead_min: 60
@@ -120,6 +119,7 @@ strategy:
     - tv_recommendation            # TradingView overall Buy/Sell rating
     - mtf_alignment                # Multi-TF (W/D/4H/1H/15m) agreement
     - chart_regime                 # Range / Trend / Against-grain classifier
+    - reversal                     # SMC + Price Action + Classical reversal
     - user_patterns                # JSON rules from patterns/*.json
     # Legacy pandas detectors – still fire when data.source = mt5
     - trend_ema
@@ -155,15 +155,22 @@ news:
 
 # ---- Notifications ------------------------------------------
 notifications:
-  channel: pushover
+  # "email" = SMTP send (default) — see .env.example for EMAIL_* vars.
+  # "pushover" = legacy Pushover integration (still works if configured).
+  # "none" = suppress delivery, keep in-memory feed + dashboard log.
+  channel: email
   send_signals: true
+  send_reversals: true             # dedicated push on reversal detection
   send_trades_opened: true
   send_trades_closed: true
   send_daily_summary: true
   send_errors: true
   attach_chart_read: true          # include the chart-analysis prose in pushes
+  # Reversal alerts are gated behind this confidence — email flood otherwise.
+  reversal_min_confidence: 0.55
   priority_map:
     signal: 0
+    reversal: 1
     trade_opened: 1
     trade_closed: 0
     error: 1

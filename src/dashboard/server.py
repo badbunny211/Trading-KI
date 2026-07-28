@@ -21,62 +21,123 @@ from .state import DashboardState
 
 
 HTML = """<!doctype html>
-<html lang="en">
+<html lang="de">
 <head>
 <meta charset="utf-8"/>
-<title>Trading-KI Dashboard</title>
+<title>Trading-KI · Wende-Radar</title>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <style>
+/* Strict black/white theme — user requested. */
 :root {
-  --bg:#0d1117; --panel:#161b22; --border:#30363d; --fg:#e6edf3;
-  --muted:#8b949e; --up:#3fb950; --down:#f85149; --warn:#d29922; --info:#58a6ff;
+  --bg:#ffffff;
+  --panel:#ffffff;
+  --panel-alt:#f5f5f5;
+  --border:#000000;
+  --border-soft:#c8c8c8;
+  --fg:#000000;
+  --muted:#5c5c5c;
+  --accent:#000000;
+  --inverse-bg:#000000;
+  --inverse-fg:#ffffff;
 }
 * { box-sizing: border-box; }
-body { margin:0; font-family:-apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--fg); }
-header { padding:16px 24px; border-bottom:1px solid var(--border); display:flex; align-items:center; justify-content:space-between; }
-h1 { margin:0; font-size:18px; letter-spacing:0.02em; }
-.tag { display:inline-block; padding:2px 8px; border-radius:10px; font-size:12px; margin-left:8px; }
-.tag.paper { background:#238636; }
-.tag.live { background:#da3633; }
-.tag.demo { background:#1f6feb; }
-.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:16px; padding:16px; }
-.card { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:14px; }
-.card h2 { margin:0 0 10px; font-size:14px; text-transform:uppercase; color:var(--muted); letter-spacing:0.08em; }
+html, body { margin:0; padding:0; }
+body {
+  font-family: -apple-system, "SF Pro Text", "Helvetica Neue", Segoe UI, Roboto, sans-serif;
+  background:var(--bg); color:var(--fg);
+  -webkit-font-smoothing: antialiased;
+}
+header {
+  padding:18px 24px; border-bottom:2px solid var(--border);
+  display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap;
+}
+h1 { margin:0; font-size:20px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; }
+h1 .sub { font-weight:400; letter-spacing:0.04em; text-transform:none; color:var(--muted); font-size:13px; margin-left:8px; }
+.tag {
+  display:inline-block; padding:2px 8px; border:1px solid var(--border);
+  font-size:11px; margin-left:8px; text-transform:uppercase; letter-spacing:0.08em;
+}
+.tag.paper { background:var(--inverse-bg); color:var(--inverse-fg); }
+.tag.demo  { background:var(--inverse-bg); color:var(--inverse-fg); }
+.tag.live  { background:var(--inverse-bg); color:var(--inverse-fg); }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:14px; padding:16px 24px; }
+.card {
+  background:var(--panel); border:1px solid var(--border); border-radius:0;
+  padding:14px 16px;
+}
+.card h2 {
+  margin:0 0 10px; font-size:11px; font-weight:600;
+  text-transform:uppercase; letter-spacing:0.14em; color:var(--muted);
+}
 .kpi { display:flex; align-items:baseline; gap:8px; }
-.kpi .num { font-size:26px; font-weight:600; }
+.kpi .num { font-size:26px; font-weight:700; font-variant-numeric: tabular-nums; }
 .kpi .sub { color:var(--muted); font-size:12px; }
-.up { color:var(--up); } .down { color:var(--down); } .warn { color:var(--warn); }
-button { padding:8px 12px; border-radius:6px; border:1px solid var(--border); background:#21262d; color:var(--fg); cursor:pointer; }
-button:hover { background:#30363d; }
-button.on { background:var(--up); border-color:var(--up); }
-button.off { background:#21262d; }
-button.danger { background:var(--down); border-color:var(--down); }
-button.warn { background:var(--warn); border-color:var(--warn); color:#000; }
+.up   { color:#000; font-weight:700; }
+.down { color:#000; font-weight:700; text-decoration: underline; }
+.warn { color:#000; font-weight:700; font-style: italic; }
+button {
+  padding:8px 12px; border-radius:0; border:1px solid var(--border);
+  background:var(--bg); color:var(--fg); cursor:pointer; letter-spacing:0.04em;
+  font-weight:600; text-transform:uppercase; font-size:12px;
+}
+button:hover { background:var(--panel-alt); }
+button.on { background:var(--inverse-bg); color:var(--inverse-fg); }
+button.danger { background:var(--inverse-bg); color:var(--inverse-fg); border-color:var(--inverse-bg); }
+button.warn { background:var(--panel-alt); }
 .controls { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
 .table { width:100%; border-collapse:collapse; }
-.table th, .table td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--border); font-size:13px; }
-.table th { color:var(--muted); font-weight:500; text-transform:uppercase; font-size:11px; letter-spacing:0.08em; }
-.badge { display:inline-block; padding:2px 6px; border-radius:4px; font-size:11px; text-transform:uppercase; letter-spacing:0.05em; }
-.badge.trend { background:#1f6feb; }
-.badge.range { background:#6e7681; }
-.badge.against_grain { background:#a371f7; }
-.badge.unknown { background:#30363d; }
-.badge.long { background:var(--up); color:#000; }
-.badge.short { background:var(--down); color:#fff; }
+.table th, .table td {
+  text-align:left; padding:8px 10px; border-bottom:1px solid var(--border-soft);
+  font-size:13px; font-variant-numeric: tabular-nums;
+}
+.table th {
+  color:var(--muted); font-weight:600; text-transform:uppercase;
+  font-size:10px; letter-spacing:0.12em; border-bottom:1.5px solid var(--border);
+}
+.badge {
+  display:inline-block; padding:2px 6px; border:1px solid var(--border);
+  border-radius:0; font-size:10px; text-transform:uppercase; letter-spacing:0.08em;
+  background:var(--bg); color:var(--fg);
+}
+.badge.filled  { background:var(--inverse-bg); color:var(--inverse-fg); }
+.badge.trend         { background:var(--inverse-bg); color:var(--inverse-fg); }
+.badge.range         { background:var(--panel-alt); color:var(--fg); }
+.badge.against_grain { background:var(--bg); color:var(--fg); border-style: dashed; }
+.badge.unknown       { background:var(--panel-alt); color:var(--muted); }
+.badge.long   { background:var(--inverse-bg); color:var(--inverse-fg); }
+.badge.short  { background:var(--bg); color:var(--fg); border-width:2px; }
+.badge.bullish{ background:var(--inverse-bg); color:var(--inverse-fg); }
+.badge.bearish{ background:var(--bg); color:var(--fg); border-width:2px; text-decoration: underline; }
 .small { font-size:11px; color:var(--muted); }
-.log { max-height:360px; overflow-y:auto; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; }
-.log div { padding:2px 0; border-bottom:1px dashed #21262d; }
-.footer { padding:16px 24px; color:var(--muted); font-size:12px; }
+.log {
+  max-height:360px; overflow-y:auto; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size:12px;
+}
+.log div { padding:3px 0; border-bottom:1px dashed var(--border-soft); }
+.footer { padding:16px 24px; color:var(--muted); font-size:12px; border-top:1px solid var(--border-soft); }
+.wende-card {
+  border:2px solid var(--border); padding:16px; background:var(--bg);
+}
+.wende-card.bullish { background:var(--inverse-bg); color:var(--inverse-fg); }
+.wende-card.bearish { background:var(--bg); border-width:3px; border-style: double; }
+.wende-card .sym { font-size:20px; font-weight:700; letter-spacing:0.04em; }
+.wende-card .conf { font-size:14px; font-variant-numeric: tabular-nums; }
+.wende-card .pats { font-size:12px; margin-top:6px; opacity:0.85; }
+.wende-card .row { display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
+.section-title {
+  padding:16px 24px 0; font-size:11px; text-transform:uppercase;
+  letter-spacing:0.16em; color:var(--muted); font-weight:600;
+}
 </style>
 </head>
 <body>
 <header>
   <div>
-    <h1>Trading-KI Dashboard <span id="mode-tag" class="tag paper">paper</span></h1>
-    <div class="small">last update <span id="now"></span> — started <span id="started_at"></span></div>
+    <h1>Trading-KI <span class="sub">Wende-Radar · 1H · Gold + Major FX</span> <span id="mode-tag" class="tag paper">paper</span></h1>
+    <div class="small">Letztes Update <span id="now"></span> · Gestartet <span id="started_at"></span></div>
   </div>
   <div class="controls">
-    <button id="btn-auto" class="off">Auto-Trading: OFF</button>
+    <button id="btn-auto">Auto-Trading: AUS</button>
     <button id="btn-kill" class="warn">Kill-Switch aufheben</button>
     <button id="btn-stop" class="danger">NOT-STOPP</button>
   </div>
@@ -86,12 +147,12 @@ button.warn { background:var(--warn); border-color:var(--warn); color:#000; }
   <div class="card">
     <h2>Equity</h2>
     <div class="kpi"><span class="num" id="equity">–</span><span class="sub">USD</span></div>
-    <div class="small">Day PnL <span id="day_pnl"></span> · Week PnL <span id="week_pnl"></span></div>
+    <div class="small">Tages-PnL <span id="day_pnl"></span> · Wochen-PnL <span id="week_pnl"></span></div>
   </div>
   <div class="card">
-    <h2>Positions</h2>
-    <div class="kpi"><span class="num" id="open_positions">–</span><span class="sub">open</span></div>
-    <div class="small">trades today <span id="trades_today"></span></div>
+    <h2>Positionen</h2>
+    <div class="kpi"><span class="num" id="open_positions">–</span><span class="sub">offen</span></div>
+    <div class="small">Trades heute <span id="trades_today"></span></div>
   </div>
   <div class="card">
     <h2>Kill Switch</h2>
@@ -105,15 +166,18 @@ button.warn { background:var(--warn); border-color:var(--warn); color:#000; }
   </div>
 </div>
 
+<div class="section-title">Wende-Radar (1H)</div>
+<div class="grid" id="reversal-grid"></div>
+
 <div class="grid">
   <div class="card" style="grid-column: 1 / -1;">
-    <h2>Symbols</h2>
+    <h2>Chart-Read je Symbol</h2>
     <table class="table">
       <thead>
         <tr>
-          <th>Symbol</th><th>Regime</th><th>Dir</th><th>Conf</th>
-          <th>Price</th><th>Entry</th><th>SL</th><th>TP</th><th>R:R</th>
-          <th>Macro</th><th>Updated</th>
+          <th>Symbol</th><th>Regime</th><th>Dir</th><th>Konf</th>
+          <th>Preis</th><th>Entry</th><th>SL</th><th>TP</th><th>R:R</th>
+          <th>Wende</th><th>Aktualisiert</th>
         </tr>
       </thead>
       <tbody id="symbols"></tbody>
@@ -123,16 +187,16 @@ button.warn { background:var(--warn); border-color:var(--warn); color:#000; }
 
 <div class="grid">
   <div class="card">
-    <h2>Signal Feed</h2>
+    <h2>Signal-Feed</h2>
     <div class="log" id="signals"></div>
   </div>
   <div class="card">
-    <h2>Event Log</h2>
+    <h2>Ereignis-Log</h2>
     <div class="log" id="events"></div>
   </div>
 </div>
 
-<div class="footer">Trading-KI · TradingView-MCP data source · dashboard refreshes every REFRESH_SECs</div>
+<div class="footer">Trading-KI · TradingView-MCP · 1H Chart-Analyzer · Dashboard-Refresh: REFRESH_SECs · Wenden werden per E-Mail gepusht.</div>
 
 <script>
 const REFRESH_SEC = REFRESH_PLACEHOLDER;
@@ -168,14 +232,45 @@ async function fetchState() {
       ? "REAL orders are being sent." : "Signals-only unless all 4 keys are on.";
 
   const btnAuto = document.getElementById("btn-auto");
-  btnAuto.className = s.auto_trading_on ? "on" : "off";
+  btnAuto.className = s.auto_trading_on ? "on" : "";
   btnAuto.textContent = "Auto-Trading: " + (s.auto_trading_on ? "AN" : "AUS");
+
+  const rows = Object.values(s.symbols).sort((a,b) => a.symbol.localeCompare(b.symbol));
+
+  // Reversal cards (only symbols with an active reversal read)
+  const revEl = document.getElementById("reversal-grid");
+  revEl.innerHTML = "";
+  const revs = rows.filter(c => c.reversal_direction);
+  if (revs.length === 0) {
+    revEl.insertAdjacentHTML("beforeend",
+      `<div class="card"><h2>Wende-Signale</h2><div class="small">Aktuell keine Wende erkannt.</div></div>`);
+  } else {
+    for (const c of revs) {
+      const arrow = c.reversal_direction === "bullish" ? "↑" : "↓";
+      const pats = (c.reversal_patterns || []).slice(0, 3).join(" · ") || "?";
+      revEl.insertAdjacentHTML("beforeend", `
+        <div class="wende-card ${c.reversal_direction}">
+          <div class="row">
+            <span class="sym">${c.symbol} ${arrow}</span>
+            <span class="conf">${fmtNum(c.reversal_confidence*100, 0)}%</span>
+          </div>
+          <div class="row" style="margin-top:6px;">
+            <span class="small" style="opacity:0.85;">${c.reversal_direction.toUpperCase()}</span>
+            <span class="small" style="opacity:0.85;">${fmtNum(c.price, 4)}</span>
+          </div>
+          <div class="pats">${pats}</div>
+        </div>
+      `);
+    }
+  }
 
   const symsEl = document.getElementById("symbols");
   symsEl.innerHTML = "";
-  const rows = Object.values(s.symbols).sort((a,b) => a.symbol.localeCompare(b.symbol));
   for (const c of rows) {
     const dirBadge = c.direction ? `<span class="badge ${c.direction}">${c.direction}</span>` : "<span class='small'>—</span>";
+    const revBadge = c.reversal_direction
+      ? `<span class="badge ${c.reversal_direction}">${c.reversal_direction} · ${fmtNum(c.reversal_confidence*100,0)}%</span>`
+      : "<span class='small'>—</span>";
     symsEl.insertAdjacentHTML("beforeend", `
       <tr>
         <td><strong>${c.symbol}</strong></td>
@@ -187,7 +282,7 @@ async function fetchState() {
         <td>${c.stop_loss ? fmtNum(c.stop_loss, 4) : "–"}</td>
         <td>${c.take_profit ? fmtNum(c.take_profit, 4) : "–"}</td>
         <td>${c.rr ? fmtNum(c.rr,2) : "–"}</td>
-        <td class="small">${c.macro_note || ""}</td>
+        <td>${revBadge}</td>
         <td class="small">${c.updated_at || ""}</td>
       </tr>
     `);
