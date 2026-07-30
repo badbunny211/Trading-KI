@@ -24,6 +24,9 @@ class SymbolCard:
     macro_note: str = ""
     warnings: list[str] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
+    reversal_direction: str = ""      # "" | "bullish" | "bearish"
+    reversal_confidence: float = 0.0
+    reversal_patterns: list[str] = field(default_factory=list)
     updated_at: str = ""
 
 

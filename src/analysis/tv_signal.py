@@ -15,6 +15,7 @@ from loguru import logger
 
 from .signal import Signal
 from .chart_analyzer import ChartRead, analyze
+from .reversal_detector import ReversalRead, detect as detect_reversal
 from ..patterns_engine.user_patterns import UserPattern, evaluate as eval_user_pattern
 
 
@@ -26,39 +27,40 @@ def build_tv_signal(
     user_patterns: list[UserPattern] | None = None,
     news_sentiment: float = 0.0,
     macro: dict | None = None,
-) -> tuple[Signal | None, ChartRead]:
-    """Return (Signal | None, ChartRead).
+) -> tuple[Signal | None, ChartRead, ReversalRead]:
+    """Return (Signal | None, ChartRead, ReversalRead).
 
-    ChartRead is always returned so the dashboard/notifier can display it
-    even when the confluence gate suppresses the trade.
+    ChartRead and ReversalRead are always returned so the dashboard/notifier
+    can display them even when the confluence gate suppresses the trade.
     """
     read = analyze(snapshot, mtf, cfg, macro=macro)
+    reversal = detect_reversal(snapshot, mtf, cfg)
 
     if not read.direction:
-        return None, read
+        return None, read, reversal
 
     # ---- detector confluence -------------------------------------------
-    detectors, reasons = _collect_confluence(read, snapshot, mtf, symbol, user_patterns, cfg)
+    detectors, reasons = _collect_confluence(read, reversal, snapshot, mtf, symbol, user_patterns, cfg)
     min_conf = int(cfg.strategy.get("min_confluence", 2))
     if len(detectors) < min_conf:
         read.warnings.append(f"only {len(detectors)}/{min_conf} detectors agreed")
-        return None, read
+        return None, read, reversal
 
     # ---- news veto ------------------------------------------------------
     if read.direction == "long" and news_sentiment < -0.4:
         logger.debug(f"{symbol}: veto long — bearish news sentiment {news_sentiment}")
         read.warnings.append(f"news veto (sentiment {news_sentiment:.2f})")
-        return None, read
+        return None, read, reversal
     if read.direction == "short" and news_sentiment > 0.4:
         logger.debug(f"{symbol}: veto short — bullish news sentiment {news_sentiment}")
         read.warnings.append(f"news veto (sentiment {news_sentiment:.2f})")
-        return None, read
+        return None, read, reversal
 
     # ---- R:R guard ------------------------------------------------------
     min_rr = float(cfg.risk["min_rr_ratio"])
     if not read.rr or read.rr < min_rr:
         read.warnings.append(f"R:R {read.rr:.2f} < min {min_rr:.2f}")
-        return None, read
+        return None, read, reversal
 
     sig = Signal(
         time_utc=datetime.now(tz=timezone.utc),
@@ -73,12 +75,13 @@ def build_tv_signal(
         detectors=detectors,
         news_sentiment=news_sentiment,
     )
-    return sig, read
+    return sig, read, reversal
 
 
 # ---------------------------------------------------------------------------
 def _collect_confluence(
     read: ChartRead,
+    reversal: ReversalRead,
     snapshot,
     mtf,
     symbol: str,
@@ -88,6 +91,16 @@ def _collect_confluence(
     """Return (detector_names, extra_reason_strings)."""
     d: list[str] = []
     r: list[str] = []
+
+    # reversal detector — counts as one detector when its direction matches
+    # the ChartRead direction (bullish reversal ⇒ chart long; bearish ⇒ short)
+    if reversal and reversal.direction:
+        rev_maps_long = reversal.direction == "bullish" and read.direction == "long"
+        rev_maps_short = reversal.direction == "bearish" and read.direction == "short"
+        if rev_maps_long or rev_maps_short:
+            d.append("reversal")
+            top = reversal.patterns[0] if reversal.patterns else "reversal"
+            r.append(f"reversal: {top} ({int(reversal.confidence * 100)}%)")
 
     ms = snapshot.market_structure or {}
     ind = snapshot.indicators or {}

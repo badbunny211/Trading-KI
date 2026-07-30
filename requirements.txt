@@ -6,6 +6,11 @@
 # Data (optional per data.source in config.yaml)
 MetaTrader5==5.0.45; sys_platform == "win32"
 tradingview-mcp-server>=0.7.0
+# tradingview-ta is required for reliable Gold + FX quotes; the MCP wrapper's
+# screener map defaults everything unknown to `crypto` which drops non-crypto
+# symbols. We use the wrapper for its indicator bundle and fall back to
+# tradingview-ta whenever the wrapper returns no data.
+tradingview-ta>=3.3.0
 pandas>=2.0
 numpy>=1.24
 pytz

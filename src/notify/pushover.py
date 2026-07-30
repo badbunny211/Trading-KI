@@ -49,6 +49,25 @@ class Notifier:
             message = f"{extra}\n\n{message}"
         self._send(title, message, kind="signal")
 
+    def reversal(self, r) -> None:
+        arrow = "↑" if r.direction == "bullish" else "↓"
+        title = f"[{r.symbol}] REVERSAL {arrow} {r.direction.upper()}"
+        pats = ", ".join(r.patterns) if r.patterns else "?"
+        lines = [
+            f"Vertrauen: {int(r.confidence * 100)}%",
+            f"Muster:    {pats}",
+        ]
+        if r.price is not None:
+            lines.append(f"Preis:     {r.price:.5f}")
+        if r.invalidation is not None:
+            lines.append(f"Invalid:   {r.invalidation:.5f}")
+        if r.target is not None:
+            lines.append(f"Target:    {r.target:.5f}")
+        if r.reasons:
+            lines.append("Warum:")
+            lines.extend(f"  • {reason}" for reason in r.reasons)
+        self._send(title, "\n".join(lines), kind="reversal")
+
     def trade_opened(self, s: Signal, lots: float) -> None:
         title = f"[{s.symbol}] OPENED {s.direction.upper()} {lots} lot"
         message = _format_signal(s) + f"\nSize: {lots} lot"
